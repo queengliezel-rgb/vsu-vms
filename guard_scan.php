@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once 'config.php';
+require_once 'audit_helper.php';
 
 // 1. Verify that the user is logged in as a guard or admin
 if (!isset($_SESSION['user_id'])) {
@@ -32,6 +33,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
                 // Record check-out if the visitor already has an active entry
                 $update_log = $pdo->prepare("UPDATE visitor_logs SET check_out = NOW(), status = 'Checked Out' WHERE id = ?");
                 $update_log->execute([$active_log['id']]);
+
+                // Record guard check-out in audit logs
+                logAuditEvent(
+                    $pdo,
+                    'GUARD_QR_CHECK_OUT',
+                    "Checked out visitor {$visitor['full_name']} ({$visitor_id}) at gate scanner."
+                );
                 
                 $message = "Successfully Checked Out: " . htmlspecialchars($visitor['full_name']);
                 $msg_type = "warning";
@@ -40,12 +48,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
                 // Create a new check-in log if the visitor is not currently inside
                 $insert_log = $pdo->prepare("INSERT INTO visitor_logs (visitor_id, check_in, status) VALUES (?, NOW(), 'Inside')");
                 $insert_log->execute([$visitor_id]);
+
+                // Record guard check-in in audit logs
+                logAuditEvent(
+                    $pdo,
+                    'GUARD_QR_CHECK_IN',
+                    "Checked in visitor {$visitor['full_name']} ({$visitor_id}) to {$visitor['office_to_visit']}."
+                );
                 
                 $message = "Successfully Checked In: " . htmlspecialchars($visitor['full_name']);
                 $msg_type = "success";
                 $scanned_visitor = $visitor;
             }
         } else {
+            // Record failed/invalid QR scan attempt in audit logs
+            logAuditEvent(
+                $pdo,
+                'GUARD_INVALID_QR_SCAN',
+                "Scanned unrecognized Visitor ID: {$visitor_id}"
+            );
+
             $message = "Error: Visitor ID not found in VSU records.";
             $msg_type = "danger";
         }
