@@ -293,6 +293,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         .link-green:hover {
             text-decoration: underline;
         }
+
+        #qrcode img,
+        #qrcode canvas {
+            display: block;
+            margin: 0 auto;
+        }
+
+        @media (max-width: 575.98px) {
+            body {
+                padding: 20px 12px;
+            }
+
+            .register-card {
+                padding: 24px 18px;
+                border-radius: 14px;
+            }
+
+            .form-title {
+                font-size: 1.45rem;
+            }
+
+            #video {
+                height: 180px;
+            }
+        }
     </style>
 </head>
 <body>
@@ -405,7 +430,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="mb-4">
                 <label class="form-label fw-bold">Profile Picture (Camera Capture) <span class="text-danger">*</span></label>
                 <div class="text-center border p-3 rounded bg-light">
-                    <video id="video" width="100%" height="160" autoplay class="border rounded bg-dark mb-2" style="object-fit: cover;"></video>
+                    <video id="video" width="100%" height="160" autoplay playsinline class="border rounded bg-dark mb-2" style="object-fit: cover;"></video>
                     <canvas id="canvas" width="320" height="240" style="display:none;"></canvas>
                     <div>
                         <button type="button" id="snap" class="btn btn-dark btn-sm px-4 mb-2"><i class="fa-solid fa-camera me-1"></i> Capture Photo</button>
@@ -438,34 +463,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
             <?php endif; ?>
             
-            <div class="border p-4 rounded bg-light mb-4 text-start">
-                <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-3">
-                    <div class="d-flex align-items-center">
+            <div class="border p-3 p-sm-4 rounded bg-light mb-4 text-start">
+                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-center gap-3 border-bottom pb-3 mb-3">
+                    <div class="d-flex align-items-center text-center text-sm-start flex-column flex-sm-row">
                         <?php if (!empty($new_visitor['profile_pic'])): ?>
-                            <img src="<?= $new_visitor['profile_pic'] ?>" class="rounded-circle border me-3" width="60" height="60" style="object-fit: cover;">
+                            <img src="<?= htmlspecialchars($new_visitor['profile_pic']) ?>" class="rounded-circle border me-sm-3 mb-2 mb-sm-0" width="60" height="60" style="object-fit: cover;">
                         <?php else: ?>
-                            <div class="rounded-circle border me-3 d-flex align-items-center justify-content-center bg-white text-success fw-bold" style="width: 60px; height: 60px; font-size: 1.4rem;">
+                            <div class="rounded-circle border me-sm-3 mb-2 mb-sm-0 d-flex align-items-center justify-content-center bg-white text-success fw-bold" style="width: 60px; height: 60px; font-size: 1.4rem;">
                                 <?= strtoupper(substr($new_visitor['full_name'], 0, 1)) ?>
                             </div>
                         <?php endif; ?>
                         <div>
                             <span class="badge bg-success mb-1">Active Pass</span>
-                            <h4 class="fw-bold mb-0 text-dark"><?= htmlspecialchars($new_visitor['full_name']) ?></h4>
+                            <h4 class="fw-bold mb-0 text-dark fs-5"><?= htmlspecialchars($new_visitor['full_name']) ?></h4>
                         </div>
                     </div>
                     <div id="qrcode"></div>
                 </div>
-                <p class="mb-1 small"><strong>Visitor ID:</strong> <span class="text-primary font-monospace"><?= $new_visitor['visitor_id'] ?></span></p>
+                <p class="mb-1 small"><strong>Visitor ID:</strong> <span class="text-primary font-monospace"><?= htmlspecialchars($new_visitor['visitor_id']) ?></span></p>
                 <p class="mb-1 small"><strong>Email:</strong> <?= htmlspecialchars($new_visitor['email']) ?></p>
                 <p class="mb-1 small"><strong>Office Visited:</strong> <?= htmlspecialchars($new_visitor['office']) ?></p>
                 <p class="mb-1 small"><strong>Purpose:</strong> <?= htmlspecialchars($new_visitor['purpose']) ?></p>
             </div>
 
-            <div class="d-flex gap-2">
-                <button onclick="window.print()" class="btn btn-outline-secondary w-50">
+            <div class="d-flex flex-column flex-sm-row gap-2">
+                <button type="button" onclick="window.print()" class="btn btn-outline-secondary w-100 w-sm-50">
                     <i class="fa-solid fa-print me-1"></i> Print Pass
                 </button>
-                <a href="visitor_login.php" class="btn btn-gold w-50 text-decoration-none d-flex align-items-center justify-content-center">
+                <a href="visitor_login.php" class="btn btn-gold w-100 w-sm-50 text-decoration-none d-flex align-items-center justify-content-center">
                     Log in now
                 </a>
             </div>
@@ -474,7 +499,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <script>
             // Render QR code using generated Visitor ID
             new QRCode(document.getElementById("qrcode"), {
-                text: "<?= $new_visitor['visitor_id'] ?>",
+                text: "<?= htmlspecialchars($new_visitor['visitor_id'], ENT_QUOTES, 'UTF-8') ?>",
                 width: 100,
                 height: 100
             });
