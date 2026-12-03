@@ -48,7 +48,9 @@ if (!$visitor) {
         .mobile-header { display: none; background-color: var(--vsu-green); color: white; padding: 12px 20px; align-items: center; justify-content: space-between; position: fixed; top: 0; left: 0; right: 0; z-index: 1040; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
         .sidebar-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.5); z-index: 1045; }
         .main-content { margin-left: 260px; flex-grow: 1; padding: 30px; width: calc(100% - 260px); }
-        .page-card { background: #ffffff; border-radius: 14px; box-shadow: 0 4px 20px rgba(0,0,0,0.03); border: 1px solid #e9ecef; padding: 30px; max-width: 500px; margin: 0 auto; text-align: center; }
+        .page-card { background: #ffffff; border-radius: 14px; box-shadow: 0 4px 20px rgba(0,0,0,0.03); border: 1px solid #e9ecef; padding: 35px 30px; max-width: 500px; width: 100%; margin: 0 auto; text-align: center; display: flex; flex-direction: column; align-items: center; }
+        .qr-box { background-color: #f8f9fa; padding: 16px; border-radius: 10px; border: 1px solid #e9ecef; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 18px; }
+        #qrcode img, #qrcode canvas { display: block; margin: 0 auto; }
         .btn-gold { background-color: var(--vsu-gold); color: #000; font-weight: 700; border: none; }
         .btn-gold:hover { background-color: var(--vsu-gold-hover); color: #000; }
 
@@ -108,15 +110,15 @@ if (!$visitor) {
         </div>
 
         <div class="page-card">
-            <h4 class="fw-bold text-success mb-3"><?= htmlspecialchars($visitor['full_name']) ?></h4>
+            <h4 class="fw-bold text-success mb-2"><?= htmlspecialchars($visitor['full_name']) ?></h4>
             <span class="badge bg-secondary font-monospace mb-4 px-3 py-2"><?= htmlspecialchars($visitor['visitor_id']) ?></span>
-            
-            <div class="bg-light p-3 rounded d-inline-block mb-3 border">
-                <div id="qrcode" class="d-flex justify-content-center"></div>
+
+            <div class="qr-box">
+                <div id="qrcode"></div>
             </div>
-            
+
             <p class="text-muted small mb-4">Show this QR code to the security guard scanner at the campus gate.</p>
-            <button onclick="window.print()" class="btn btn-gold w-100 py-2">
+            <button type="button" onclick="window.print()" class="btn btn-gold w-100 py-2">
                 <i class="fa-solid fa-print me-1"></i> Print QR Pass
             </button>
         </div>
@@ -125,7 +127,7 @@ if (!$visitor) {
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         new QRCode(document.getElementById("qrcode"), {
-            text: "<?= $visitor['visitor_id'] ?>",
+            text: "<?= htmlspecialchars($visitor['visitor_id'], ENT_QUOTES, 'UTF-8') ?>",
             width: 160,
             height: 160
         });
