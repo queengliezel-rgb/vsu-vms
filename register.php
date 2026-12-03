@@ -6,47 +6,85 @@ $error = '';
 $success = false;
 $new_visitor = null;
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $full_name  = trim($_POST['full_name'] ?? '');
-    $contact_no = trim($_POST['contact_no'] ?? '');
-    $office     = trim($_POST['office'] ?? '');
-    $purpose    = trim($_POST['purpose'] ?? '');
-    $address    = trim($_POST['address'] ?? '');
-    $sex        = trim($_POST['sex'] ?? '');
-    $email      = trim($_POST['email'] ?? '');
-    $password   = $_POST['password'] ?? '';
-    $c_password = $_POST['confirm_password'] ?? '';
+// Preserve submitted input values in case a validation error occurs
+$form_data = [
+    'full_name'  => trim($_POST['full_name'] ?? ''),
+    'contact_no' => trim($_POST['contact_no'] ?? ''),
+    'office'     => trim($_POST['office'] ?? ''),
+    'purpose'    => trim($_POST['purpose'] ?? ''),
+    'address'    => trim($_POST['address'] ?? ''),
+    'sex'        => trim($_POST['sex'] ?? ''),
+    'email'      => trim($_POST['email'] ?? ''),
+];
 
-    if ($password !== $c_password) {
-        $error = "Hindi nagtutugma ang password at confirm password!";
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $full_name          = $form_data['full_name'];
+    $contact_no         = $form_data['contact_no'];
+    $office             = $form_data['office'];
+    $purpose            = $form_data['purpose'];
+    $address            = $form_data['address'];
+    $sex                = $form_data['sex'];
+    $email              = $form_data['email'];
+    $password           = $_POST['password'] ?? '';
+    $c_password         = $_POST['confirm_password'] ?? '';
+    $profile_pic_base64 = trim($_POST['profile_pic_base64'] ?? '');
+
+    // 1. Server-side validation: ensure no required fields are empty
+    if (
+        $full_name === '' ||
+        $contact_no === '' ||
+        $office === '' ||
+        $purpose === '' ||
+        $address === '' ||
+        $sex === '' ||
+        $email === '' ||
+        $password === '' ||
+        $c_password === ''
+    ) {
+        $error = "Please fill in all required fields marked with an asterisk (*).";
+    }
+    // 2. Validate email address format
+    elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = "Please enter a valid email address.";
+    }
+    // 3. Validate that the contact number is strictly 11 numeric digits
+    elseif (!preg_match('/^[0-9]{11}$/', $contact_no)) {
+        $error = "Contact number must be strictly 11 digits (e.g., 09123456789).";
+    }
+    // 4. Verify that password and confirm password match
+    elseif ($password !== $c_password) {
+        $error = "Password and confirm password do not match!";
+    }
+    // 5. Verify that a photo has been captured from the camera
+    elseif ($profile_pic_base64 === '') {
+        $error = "Please click 'Capture Photo' to take your picture before submitting.";
     } else {
+        // Generate a unique Visitor ID and securely hash the password
         $visitor_id = "VSU-V-" . date('Ymd') . "-" . rand(100, 999);
         $hashed_password = password_hash($password, PASSWORD_DEFAULT);
 
-        $profile_pic = '';
-        if (!empty($_POST['profile_pic_base64'])) {
-            $data = $_POST['profile_pic_base64'];
-            if (strpos($data, 'data:image/') === 0) {
-                $profile_pic = $data;
-            } else {
-                $profile_pic = 'data:image/png;base64,' . $data;
-            }
+        // Format the Base64 data URI for database storage
+        if (strpos($profile_pic_base64, 'data:image/') === 0) {
+            $profile_pic = $profile_pic_base64;
+        } else {
+            $profile_pic = 'data:image/png;base64,' . $profile_pic_base64;
         }
 
+        // Insert the new visitor record into the database
         $stmt = $pdo->prepare("INSERT INTO visitors (visitor_id, full_name, contact_no, purpose, office_to_visit, address, sex, email, password, profile_pic) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        
+
         if ($stmt->execute([$visitor_id, $full_name, $contact_no, $purpose, $office, $address, $sex, $email, $hashed_password, $profile_pic])) {
             $success = true;
             $new_visitor = [
-                'visitor_id' => $visitor_id,
-                'full_name'  => $full_name,
-                'office'     => $office,
-                'purpose'    => $purpose,
-                'email'      => $email,
-                'profile_pic'=> $profile_pic
+                'visitor_id'  => $visitor_id,
+                'full_name'   => $full_name,
+                'office'      => $office,
+                'purpose'     => $purpose,
+                'email'       => $email,
+                'profile_pic' => $profile_pic
             ];
         } else {
-            $error = "May naganap na error sa pagre-register. Subukang muli.";
+            $error = "An error occurred during registration. Please try again.";
         }
     }
 }
@@ -172,71 +210,94 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <?php if (!$success): ?>
         <h1 class="form-title">Create your visitor account</h1>
-        <p class="form-subtitle">Enter your visitor details and snap a profile picture to generate your official VSU digital QR pass.</p>
+        <p class="form-subtitle">Enter your visitor details and snap a profile picture to generate your official VSU digital QR pass. Fields marked with <span class="text-danger fw-bold">*</span> are required.</p>
 
+        <!-- Display error alert if server-side validation fails -->
         <?php if ($error): ?>
             <div class="alert alert-danger py-2 px-3 mb-3 text-center small border-0 rounded-3">
                 <i class="fa-solid fa-triangle-exclamation me-1"></i> <?= htmlspecialchars($error) ?>
             </div>
         <?php endif; ?>
 
-        <form method="POST" id="registrationForm">
+        <form method="POST" id="registrationForm" novalidate>
             <div class="row">
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Full Name</label>
-                    <input type="text" name="full_name" class="form-control" required>
+                    <label class="form-label">Full Name <span class="text-danger">*</span></label>
+                    <input type="text" name="full_name" class="form-control" value="<?= htmlspecialchars($form_data['full_name']) ?>" required>
+                    <div class="invalid-feedback small">Please enter your full name.</div>
                 </div>
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Contact Number</label>
-                    <input type="text" name="contact_no" class="form-control" placeholder="09XXXXXXXXX" required>
+                    <!-- 11-digit numeric contact number input -->
+                    <label class="form-label">Contact Number (11 digits) <span class="text-danger">*</span></label>
+                    <input
+                        type="tel"
+                        name="contact_no"
+                        id="contact_no"
+                        class="form-control"
+                        placeholder="09XXXXXXXXX"
+                        maxlength="11"
+                        pattern="[0-9]{11}"
+                        inputmode="numeric"
+                        value="<?= htmlspecialchars($form_data['contact_no']) ?>"
+                        required
+                    >
+                    <div class="form-text small text-muted">Must be strictly 11 digits.</div>
+                    <div class="invalid-feedback small">Please enter a valid 11-digit contact number.</div>
                 </div>
             </div>
 
             <div class="row">
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Office / Department to Visit</label>
-                    <input type="text" name="office" class="form-control" placeholder="e.g., Office of the Registrar" required>
+                    <label class="form-label">Office / Department to Visit <span class="text-danger">*</span></label>
+                    <input type="text" name="office" class="form-control" placeholder="e.g., Office of the Registrar" value="<?= htmlspecialchars($form_data['office']) ?>" required>
+                    <div class="invalid-feedback small">Please enter the office or department to visit.</div>
                 </div>
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Purpose of Visit</label>
-                    <input type="text" name="purpose" class="form-control" placeholder="e.g., Document Submission" required>
+                    <label class="form-label">Purpose of Visit <span class="text-danger">*</span></label>
+                    <input type="text" name="purpose" class="form-control" placeholder="e.g., Document Submission" value="<?= htmlspecialchars($form_data['purpose']) ?>" required>
+                    <div class="invalid-feedback small">Please enter your purpose of visit.</div>
                 </div>
             </div>
 
             <div class="row">
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Address</label>
-                    <textarea name="address" class="form-control" rows="1" placeholder="Enter complete address" required></textarea>
+                    <label class="form-label">Address <span class="text-danger">*</span></label>
+                    <textarea name="address" class="form-control" rows="1" placeholder="Enter complete address" required><?= htmlspecialchars($form_data['address']) ?></textarea>
+                    <div class="invalid-feedback small">Please enter your complete address.</div>
                 </div>
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Sex</label>
+                    <label class="form-label">Sex <span class="text-danger">*</span></label>
                     <select name="sex" class="form-select" required>
                         <option value="">Select Sex</option>
-                        <option value="Male">Male</option>
-                        <option value="Female">Female</option>
-                        <option value="Other">Other</option>
+                        <option value="Male" <?= $form_data['sex'] === 'Male' ? 'selected' : '' ?>>Male</option>
+                        <option value="Female" <?= $form_data['sex'] === 'Female' ? 'selected' : '' ?>>Female</option>
+                        <option value="Other" <?= $form_data['sex'] === 'Other' ? 'selected' : '' ?>>Other</option>
                     </select>
+                    <div class="invalid-feedback small">Please select your sex.</div>
                 </div>
             </div>
 
             <div class="mb-3">
-                <label class="form-label">Email address</label>
-                <input type="email" name="email" class="form-control" placeholder="visitor@gmail.com" required>
+                <label class="form-label">Email address <span class="text-danger">*</span></label>
+                <input type="email" name="email" class="form-control" placeholder="visitor@gmail.com" value="<?= htmlspecialchars($form_data['email']) ?>" required>
+                <div class="invalid-feedback small">Please enter a valid email address.</div>
             </div>
 
             <div class="row">
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Password</label>
+                    <label class="form-label">Password <span class="text-danger">*</span></label>
                     <input type="password" name="password" class="form-control" required>
+                    <div class="invalid-feedback small">Please enter a password.</div>
                 </div>
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Confirm password</label>
+                    <label class="form-label">Confirm password <span class="text-danger">*</span></label>
                     <input type="password" name="confirm_password" class="form-control" required>
+                    <div class="invalid-feedback small">Please confirm your password.</div>
                 </div>
             </div>
 
             <div class="mb-4">
-                <label class="form-label fw-bold">Profile Picture (Camera Capture)</label>
+                <label class="form-label fw-bold">Profile Picture (Camera Capture) <span class="text-danger">*</span></label>
                 <div class="text-center border p-3 rounded bg-light">
                     <video id="video" width="100%" height="160" autoplay class="border rounded bg-dark mb-2" style="object-fit: cover;"></video>
                     <canvas id="canvas" width="320" height="240" style="display:none;"></canvas>
@@ -247,6 +308,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <img id="preview-img" src="" alt="Preview" class="rounded-circle border mt-1" style="width: 70px; height: 70px; object-fit: cover; display: none;" />
                     </div>
                 </div>
+                <!-- Hidden input to store the Base64 encoded snapshot -->
                 <input type="hidden" name="profile_pic_base64" id="profile_pic_base64" required>
             </div>
 
@@ -299,6 +361,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
 
         <script>
+            // Generate QR code using the newly created Visitor ID
             new QRCode(document.getElementById("qrcode"), {
                 text: "<?= $new_visitor['visitor_id'] ?>",
                 width: 100,
@@ -309,18 +372,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </div>
 
 <script>
-// Camera capture script
+// Camera capture and client-side form validation script
 const video = document.getElementById('video');
 const canvas = document.getElementById('canvas');
 const snapButton = document.getElementById('snap');
 const previewImg = document.getElementById('preview-img');
 const base64Input = document.getElementById('profile_pic_base64');
+const registrationForm = document.getElementById('registrationForm');
+const contactInput = document.getElementById('contact_no');
 
-if (video) {
+// Restrict contact number input to numeric digits only (max 11 characters)
+if (contactInput) {
+    contactInput.addEventListener('input', function() {
+        this.value = this.value.replace(/\D/g, '').slice(0, 11);
+        if (/^[0-9]{11}$/.test(this.value)) {
+            this.classList.remove('is-invalid');
+        }
+    });
+}
+
+if (video && registrationForm) {
+    // Request access to the user's webcam stream
     navigator.mediaDevices.getUserMedia({ video: true, audio: false })
         .then(stream => { video.srcObject = stream; })
         .catch(err => { console.log("Camera access denied or unavailable."); });
 
+    // Capture a frame from the video stream and convert it to a Base64 PNG string
     snapButton.addEventListener('click', function() {
         const context = canvas.getContext('2d');
         context.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -331,7 +408,38 @@ if (video) {
         alert("Photo captured successfully!");
     });
 
-    document.getElementById('registrationForm').addEventListener('submit', function(e) {
+    // Prevent form submission if any required field is empty or phone number is not 11 digits
+    registrationForm.addEventListener('submit', function(e) {
+        let isValid = true;
+
+        // Check all visible required inputs, selects, and textareas
+        const requiredFields = registrationForm.querySelectorAll('[required]:not([type="hidden"])');
+        requiredFields.forEach(field => {
+            if (!field.value.trim()) {
+                field.classList.add('is-invalid');
+                isValid = false;
+            } else {
+                field.classList.remove('is-invalid');
+            }
+        });
+
+        // Validate contact number length and numeric format (strictly 11 digits)
+        const phoneValue = contactInput ? contactInput.value.trim() : '';
+        const isPhoneValid = /^[0-9]{11}$/.test(phoneValue);
+        if (contactInput && !isPhoneValid) {
+            contactInput.classList.add('is-invalid');
+            isValid = false;
+        }
+
+        if (!isValid) {
+            e.preventDefault();
+            alert(!isPhoneValid && phoneValue !== ''
+                ? "Contact number must be strictly 11 digits."
+                : "Please fill in all required fields marked with an asterisk (*).");
+            return;
+        }
+
+        // Ensure the user has captured a profile photo before submitting
         if (!base64Input.value) {
             e.preventDefault();
             alert("Please click 'Capture Photo' to take your profile picture using the camera before submitting.");
