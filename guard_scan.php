@@ -2,7 +2,7 @@
 session_start();
 require_once 'config.php';
 
-// 1. Suriin kung naka-login at kung Guard/Admin ang papel
+// 1. Verify that the user is logged in as a guard or admin
 if (!isset($_SESSION['user_id'])) {
     header("Location: login.php");
     exit;
@@ -12,24 +12,24 @@ $message = '';
 $msg_type = '';
 $scanned_visitor = null;
 
-// 2. Aksyon kapag may nag-scan o nag-submit ng Visitor ID
+// 2. Process check-in or check-out when a Visitor ID is scanned from the QR camera
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
     $visitor_id = trim($_POST['visitor_id']);
 
     if (!empty($visitor_id)) {
-        // Hanapin ang bisita sa database
+        // Look up the visitor record in the database
         $stmt = $pdo->prepare("SELECT * FROM visitors WHERE visitor_id = ?");
         $stmt->execute([$visitor_id]);
         $visitor = $stmt->fetch();
 
         if ($visitor) {
-            // Suriin kung ang bisita ay kasalukuyang 'Inside'
+            // Check whether the visitor is currently marked as 'Inside'
             $check_status = $pdo->prepare("SELECT * FROM visitor_logs WHERE visitor_id = ? AND status = 'Inside' ORDER BY id DESC LIMIT 1");
             $check_status->execute([$visitor_id]);
             $active_log = $check_status->fetch();
 
             if ($active_log) {
-                // Kung nasa loob na, i-check-out na siya
+                // Record check-out if the visitor already has an active entry
                 $update_log = $pdo->prepare("UPDATE visitor_logs SET check_out = NOW(), status = 'Checked Out' WHERE id = ?");
                 $update_log->execute([$active_log['id']]);
                 
@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
                 $msg_type = "warning";
                 $scanned_visitor = $visitor;
             } else {
-                // Kung wala sa loob, gawan siya ng bagong Check-In log
+                // Create a new check-in log if the visitor is not currently inside
                 $insert_log = $pdo->prepare("INSERT INTO visitor_logs (visitor_id, check_in, status) VALUES (?, NOW(), 'Inside')");
                 $insert_log->execute([$visitor_id]);
                 
@@ -62,7 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- ZXing Library para sa QR Code Camera Scanning -->
+    <!-- ZXing Library for QR Code Camera Scanning -->
     <script type="text/javascript" src="https://unpkg.com/@zxing/library@latest"></script>
     
     <style>
@@ -95,19 +95,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
             border: 1px solid #e9ecef;
         }
 
-        .btn-gold {
-            background-color: var(--vsu-gold);
-            color: #000;
-            font-weight: 700;
-            border: none;
-            transition: background-color 0.2s;
-        }
-
-        .btn-gold:hover {
-            background-color: var(--vsu-gold-hover);
-            color: #000;
-        }
-
         #video {
             width: 100%;
             max-width: 400px;
@@ -115,31 +102,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
             border: 3px solid var(--vsu-green);
             background: #000;
         }
+
+        @media (max-width: 575.98px) {
+            .scanner-card {
+                padding: 20px 16px;
+                border-radius: 14px;
+            }
+            #video {
+                max-width: 100%;
+            }
+        }
     </style>
 </head>
 <body>
 
     <!-- Guard Navbar -->
-    <nav class="navbar navbar-expand-lg navbar-dark navbar-vsu shadow-sm mb-4">
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-vsu shadow-sm mb-3 mb-lg-4">
         <div class="container">
-            <a class="navbar-brand fw-bold" href="guard_scan.php">
+            <a class="navbar-brand fw-bold fs-6 fs-sm-5" href="guard_scan.php">
                 <i class="fa-solid fa-shield-halved text-warning me-2"></i>VSU Gate Security Portal
             </a>
-            <div class="d-flex align-items-center">
-                <span class="text-white me-3 small"><i class="fa-solid fa-user-shield me-1"></i> Guard: <?= htmlspecialchars($_SESSION['username'] ?? 'Security') ?></span>
-                <a href="guard_reports.php" class="btn btn-outline-light btn-sm me-2"><i class="fa-solid fa-clipboard-list me-1"></i> Gate Logs Report</a>
-                <a href="logout.php" class="btn btn-danger btn-sm" onclick="return confirm('Log out from Guard Portal?');">
-                    <i class="fa-solid fa-right-from-bracket me-1"></i> Logout
-                </a>
+            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#guardNavbar" aria-controls="guardNavbar" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="guardNavbar">
+                <div class="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center ms-lg-auto gap-2 mt-3 mt-lg-0">
+                    <span class="text-white small text-center text-lg-start me-lg-2">
+                        <i class="fa-solid fa-user-shield me-1"></i> Guard: <?= htmlspecialchars($_SESSION['username'] ?? 'Security') ?>
+                    </span>
+                    <a href="guard_reports.php" class="btn btn-outline-light btn-sm">
+                        <i class="fa-solid fa-clipboard-list me-1"></i> Gate Logs Report
+                    </a>
+                    <a href="logout.php" class="btn btn-danger btn-sm" onclick="return confirm('Log out from Guard Portal?');">
+                        <i class="fa-solid fa-right-from-bracket me-1"></i> Logout
+                    </a>
+                </div>
             </div>
         </div>
     </nav>
 
-    <div class="container my-auto py-4" style="max-width: 800px;">
+    <div class="container my-auto py-3 py-md-4" style="max-width: 800px;">
         
         <div class="scanner-card text-center">
-            <h2 class="fw-bold text-success mb-2">Gate QR Pass Scanner</h2>
-            <p class="text-muted small mb-4">Scan the visitor's QR code or manually enter their Visitor ID to process entry/exit.</p>
+            <h2 class="fw-bold text-success mb-2 fs-3 fs-md-2">Gate QR Pass Scanner</h2>
+            <p class="text-muted small mb-4">Scan the visitor's QR code using the camera to process entry or exit.</p>
 
             <?php if ($message): ?>
                 <div class="alert alert-<?= $msg_type ?> py-3 px-3 mb-4 fw-bold rounded-3 shadow-sm">
@@ -148,24 +154,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
             <?php endif; ?>
 
             <!-- Camera View -->
-            <div class="mb-4">
-                <video id="video" class="mx-auto shadow-sm"></video>
-                <div class="mt-2">
-                    <button id="startButton" class="btn btn-outline-success btn-sm px-4 me-2"><i class="fa-solid fa-camera me-1"></i> Start Camera</button>
-                    <button id="resetButton" class="btn btn-outline-secondary btn-sm px-4"><i class="fa-solid fa-camera-slash me-1"></i> Stop Camera</button>
+            <div class="mb-2">
+                <video id="video" class="mx-auto shadow-sm d-block" playsinline muted></video>
+                <div class="mt-3 d-flex flex-wrap justify-content-center gap-2">
+                    <button type="button" id="startButton" class="btn btn-outline-success btn-sm px-4">
+                        <i class="fa-solid fa-camera me-1"></i> Start Camera
+                    </button>
+                    <button type="button" id="resetButton" class="btn btn-outline-secondary btn-sm px-4">
+                        <i class="fa-solid fa-camera-slash me-1"></i> Stop Camera
+                    </button>
                 </div>
             </div>
 
-            <!-- Manual Form Fallback -->
-            <form method="POST" id="scanForm" class="row g-2 justify-content-center">
-                <div class="col-md-8">
-                    <input type="text" name="visitor_id" id="visitor_id" class="form-control form-control-lg text-center font-monospace" placeholder="VSU-V-YYYYMMDD-XXX" required>
-                </div>
-                <div class="col-md-3">
-                    <button type="submit" class="btn btn-gold btn-lg w-100 fw-bold">
-                        <i class="fa-solid fa-check me-1"></i> Submit
-                    </button>
-                </div>
+            <!-- Hidden form submitted automatically once a QR code is decoded -->
+            <form method="POST" id="scanForm" class="d-none">
+                <input type="hidden" name="visitor_id" id="visitor_id">
             </form>
         </div>
 
@@ -184,32 +187,109 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
 
     </div>
 
-    <!-- ZXing Camera Scanner Logic -->
+    <!-- Bootstrap Bundle JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- ZXing Camera Scanner Logic (Back camera only on mobile view) -->
     <script>
         window.addEventListener('load', function () {
-            let selectedDeviceId;
             const codeReader = new ZXing.BrowserQRCodeReader();
-            
-            codeReader.listVideoInputDevices()
-                .then((videoInputDevices) => {
-                    selectedDeviceId = videoInputDevices[0].deviceId;
-                    
-                    document.getElementById('startButton').addEventListener('click', () => {
-                        codeReader.decodeOnceFromVideoDevice(selectedDeviceId, 'video').then((result) => {
-                            document.getElementById('visitor_id').value = result.text;
-                            document.getElementById('scanForm').submit();
-                        }).catch((err) => {
-                            console.error(err);
-                        });
-                    });
+            const startBtn = document.getElementById('startButton');
+            const resetBtn = document.getElementById('resetButton');
+            const visitorInput = document.getElementById('visitor_id');
+            const scanForm = document.getElementById('scanForm');
+            let activeStream = null;
+            let isSubmitting = false;
 
-                    document.getElementById('resetButton').addEventListener('click', () => {
-                        codeReader.reset();
+            // Detect mobile viewport or mobile device user agent
+            function isMobileView() {
+                return window.matchMedia('(max-width: 991.98px)').matches ||
+                    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+            }
+
+            // Stop active QR reader and release camera media tracks
+            function stopScanner() {
+                codeReader.reset();
+                if (activeStream) {
+                    activeStream.getTracks().forEach(track => track.stop());
+                    activeStream = null;
+                }
+            }
+
+            // Start scanner using rear/back camera on mobile and standard camera on desktop
+            async function startCameraScanner() {
+                const mobile = isMobileView();
+                const constraints = mobile
+                    ? {
+                        video: {
+                            facingMode: { exact: 'environment' }
+                        },
+                        audio: false
+                    }
+                    : {
+                        video: true,
+                        audio: false
+                    };
+
+                try {
+                    activeStream = await navigator.mediaDevices.getUserMedia(constraints);
+                    await codeReader.decodeFromStream(activeStream, 'video', (result) => {
+                        if (result && !isSubmitting) {
+                            isSubmitting = true;
+                            const scannedText = result.getText().trim();
+                            stopScanner();
+                            visitorInput.value = scannedText;
+                            scanForm.submit();
+                        }
                     });
-                })
-                .catch((err) => {
-                    console.error(err);
-                });
+                } catch (err) {
+                    // Fallback to non-strict environment facingMode on mobile browsers
+                    if (mobile) {
+                        try {
+                            activeStream = await navigator.mediaDevices.getUserMedia({
+                                video: { facingMode: 'environment' },
+                                audio: false
+                            });
+                            await codeReader.decodeFromStream(activeStream, 'video', (result) => {
+                                if (result && !isSubmitting) {
+                                    isSubmitting = true;
+                                    const scannedText = result.getText().trim();
+                                    stopScanner();
+                                    visitorInput.value = scannedText;
+                                    scanForm.submit();
+                                }
+                            });
+                            return;
+                        } catch (fallbackErr) {
+                            console.error(fallbackErr);
+                            alert('Unable to open the back camera. Please ensure HTTPS is active and camera permissions are allowed.');
+                            return;
+                        }
+                    }
+
+                    // Desktop fallback using default video input device
+                    codeReader.decodeOnceFromVideoDevice(undefined, 'video').then((result) => {
+                        if (!isSubmitting) {
+                            isSubmitting = true;
+                            visitorInput.value = result.text.trim();
+                            scanForm.submit();
+                        }
+                    }).catch((deviceErr) => {
+                        console.error(deviceErr);
+                        alert('Unable to access camera. Please check camera permissions.');
+                    });
+                }
+            }
+
+            startBtn.addEventListener('click', () => {
+                isSubmitting = false;
+                stopScanner();
+                startCameraScanner();
+            });
+
+            resetBtn.addEventListener('click', () => {
+                stopScanner();
+            });
         });
     </script>
 </body>
