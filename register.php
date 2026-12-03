@@ -5,8 +5,9 @@ require_once 'config.php';
 $error = '';
 $success = false;
 $new_visitor = null;
+$email_notice = '';
 
-// Preserve submitted input values in case a validation error occurs
+// Preserve submitted form values if validation fails
 $form_data = [
     'full_name'  => trim($_POST['full_name'] ?? ''),
     'contact_no' => trim($_POST['contact_no'] ?? ''),
@@ -17,6 +18,80 @@ $form_data = [
     'email'      => trim($_POST['email'] ?? ''),
 ];
 
+/**
+ * Send registration confirmation email to the visitor.
+ * Uses PHPMailer with SMTP environment variables if available, with mail() fallback.
+ */
+function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string $visitorId, string $office, string $purpose): array
+{
+    $subject = "VSU VMS - Visitor Account & QR Pass Confirmation";
+    $bodyText = "Hello {$fullName},\n\n"
+              . "Your Visayas State University Visitor Management System account has been created.\n\n"
+              . "Visitor ID: {$visitorId}\n"
+              . "Office to Visit: {$office}\n"
+              . "Purpose: {$purpose}\n\n"
+              . "Please log in to the Visitor Portal using your registered email and password to view or print your QR pass.\n\n"
+              . "Visayas State University - Visitor Management System";
+
+    $bodyHtml = "<div style='font-family: Arial, sans-serif; line-height: 1.5; color: #222;'>"
+              . "<h2 style='color: #0f5132; margin-bottom: 8px;'>VSU Visitor Management System</h2>"
+              . "<p>Hello <strong>" . htmlspecialchars($fullName) . "</strong>,</p>"
+              . "<p>Your visitor account has been registered successfully. Here are your pass details:</p>"
+              . "<ul>"
+              . "<li><strong>Visitor ID:</strong> " . htmlspecialchars($visitorId) . "</li>"
+              . "<li><strong>Office to Visit:</strong> " . htmlspecialchars($office) . "</li>"
+              . "<li><strong>Purpose of Visit:</strong> " . htmlspecialchars($purpose) . "</li>"
+              . "</ul>"
+              . "<p>You can now log in to the Visitor Portal using your registered email address and password to access your QR code.</p>"
+              . "</div>";
+
+    // Attempt SMTP via PHPMailer if installed and configured via environment variables
+    $smtpHost = getenv('SMTP_HOST') ?: '';
+    $smtpUser = getenv('SMTP_USER') ?: '';
+    $smtpPass = getenv('SMTP_PASS') ?: '';
+    $smtpPort = (int)(getenv('SMTP_PORT') ?: 587);
+    $smtpFrom = getenv('SMTP_FROM') ?: ($smtpUser ?: 'no-reply@vsu.edu.ph');
+    $smtpName = getenv('SMTP_FROM_NAME') ?: 'VSU Visitor Management System';
+
+    if (class_exists('\PHPMailer\PHPMailer\PHPMailer') && $smtpHost !== '' && $smtpUser !== '' && $smtpPass !== '') {
+        try {
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host       = $smtpHost;
+            $mail->SMTPAuth   = true;
+            $mail->Username   = $smtpUser;
+            $mail->Password   = $smtpPass;
+            $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
+            $mail->Port       = $smtpPort;
+
+            $mail->setFrom($smtpFrom, $smtpName);
+            $mail->addAddress($toEmail, $fullName);
+            $mail->isHTML(true);
+            $mail->Subject = $subject;
+            $mail->Body    = $bodyHtml;
+            $mail->AltBody = $bodyText;
+
+            $mail->send();
+            return ['sent' => true, 'message' => 'A confirmation email has been sent to ' . $toEmail . '.'];
+        } catch (\Throwable $e) {
+            error_log("PHPMailer error: " . $e->getMessage());
+            return ['sent' => false, 'message' => 'Account created, but email delivery failed. Check SMTP settings.'];
+        }
+    }
+
+    // Fallback to native PHP mail() if SMTP is not configured
+    $headers = "From: {$smtpName} <{$smtpFrom}>\r\n"
+             . "Reply-To: {$smtpFrom}\r\n"
+             . "MIME-Version: 1.0\r\n"
+             . "Content-Type: text/plain; charset=UTF-8\r\n";
+
+    if (@mail($toEmail, $subject, $bodyText, $headers)) {
+        return ['sent' => true, 'message' => 'A confirmation email has been sent to ' . $toEmail . '.'];
+    }
+
+    return ['sent' => false, 'message' => 'Account created, though automatic email sending requires SMTP setup on the server.'];
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $full_name          = $form_data['full_name'];
     $contact_no         = $form_data['contact_no'];
@@ -24,12 +99,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $purpose            = $form_data['purpose'];
     $address            = $form_data['address'];
     $sex                = $form_data['sex'];
-    $email              = $form_data['email'];
+    $email              = strtolower($form_data['email']);
     $password           = $_POST['password'] ?? '';
     $c_password         = $_POST['confirm_password'] ?? '';
     $profile_pic_base64 = trim($_POST['profile_pic_base64'] ?? '');
 
-    // 1. Server-side validation: ensure no required fields are empty
+    // Extract email domain to verify real mail server MX records
+    $email_domain = substr(strrchr($email, "@"), 1);
+
+    // 1. Check that all required fields marked with (*) are filled
     if (
         $full_name === '' ||
         $contact_no === '' ||
@@ -43,48 +121,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ) {
         $error = "Please fill in all required fields marked with an asterisk (*).";
     }
-    // 2. Validate email address format
-    elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-        $error = "Please enter a valid email address.";
+    // 2. Validate email format and check that the email domain has MX records
+    elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || !$email_domain || !checkdnsrr($email_domain, 'MX')) {
+        $error = "Please enter a valid, active email address (e.g., name@gmail.com).";
     }
-    // 3. Validate that the contact number is strictly 11 numeric digits
+    // 3. Enforce strictly 11 numeric digits for contact number
     elseif (!preg_match('/^[0-9]{11}$/', $contact_no)) {
         $error = "Contact number must be strictly 11 digits (e.g., 09123456789).";
     }
-    // 4. Verify that password and confirm password match
+    // 4. Enforce alphanumeric password (at least 8 chars, containing letters and numbers)
+    elseif (!preg_match('/^(?=.*[A-Za-z])(?=.*[0-9])[A-Za-z0-9]{8,}$/', $password)) {
+        $error = "Password must be at least 8 alphanumeric characters and include both letters and numbers.";
+    }
+    // 5. Ensure password and confirm password match
     elseif ($password !== $c_password) {
         $error = "Password and confirm password do not match!";
     }
-    // 5. Verify that a photo has been captured from the camera
+    // 6. Ensure a profile picture has been captured from camera
     elseif ($profile_pic_base64 === '') {
         $error = "Please click 'Capture Photo' to take your picture before submitting.";
     } else {
-        // Generate a unique Visitor ID and securely hash the password
-        $visitor_id = "VSU-V-" . date('Ymd') . "-" . rand(100, 999);
-        $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+        // Check if email is already registered
+        $check_stmt = $pdo->prepare("SELECT id FROM visitors WHERE email = ? LIMIT 1");
+        $check_stmt->execute([$email]);
 
-        // Format the Base64 data URI for database storage
-        if (strpos($profile_pic_base64, 'data:image/') === 0) {
-            $profile_pic = $profile_pic_base64;
+        if ($check_stmt->fetch()) {
+            $error = "This email address is already registered. Please log in or use another email.";
         } else {
-            $profile_pic = 'data:image/png;base64,' . $profile_pic_base64;
-        }
+            // Generate unique Visitor ID and securely hash password
+            $visitor_id = "VSU-V-" . date('Ymd') . "-" . rand(100, 999);
+            $hashed_password = password_hash($password, PASSWORD_DEFAULT);
 
-        // Insert the new visitor record into the database
-        $stmt = $pdo->prepare("INSERT INTO visitors (visitor_id, full_name, contact_no, purpose, office_to_visit, address, sex, email, password, profile_pic) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            // Normalize Base64 image data URI
+            if (strpos($profile_pic_base64, 'data:image/') === 0) {
+                $profile_pic = $profile_pic_base64;
+            } else {
+                $profile_pic = 'data:image/png;base64,' . $profile_pic_base64;
+            }
 
-        if ($stmt->execute([$visitor_id, $full_name, $contact_no, $purpose, $office, $address, $sex, $email, $hashed_password, $profile_pic])) {
-            $success = true;
-            $new_visitor = [
-                'visitor_id'  => $visitor_id,
-                'full_name'   => $full_name,
-                'office'      => $office,
-                'purpose'     => $purpose,
-                'email'       => $email,
-                'profile_pic' => $profile_pic
-            ];
-        } else {
-            $error = "An error occurred during registration. Please try again.";
+            // Insert visitor record into database
+            $stmt = $pdo->prepare("INSERT INTO visitors (visitor_id, full_name, contact_no, purpose, office_to_visit, address, sex, email, password, profile_pic) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+
+            if ($stmt->execute([$visitor_id, $full_name, $contact_no, $purpose, $office, $address, $sex, $email, $hashed_password, $profile_pic])) {
+                $success = true;
+                $new_visitor = [
+                    'visitor_id'  => $visitor_id,
+                    'full_name'   => $full_name,
+                    'office'      => $office,
+                    'purpose'     => $purpose,
+                    'email'       => $email,
+                    'profile_pic' => $profile_pic
+                ];
+
+                // Send notification to the visitor's registered email account
+                $mail_result = sendVisitorRegistrationEmail($email, $full_name, $visitor_id, $office, $purpose);
+                $email_notice = $mail_result['message'];
+            } else {
+                $error = "An error occurred during registration. Please try again.";
+            }
         }
     }
 }
@@ -210,9 +304,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <?php if (!$success): ?>
         <h1 class="form-title">Create your visitor account</h1>
-        <p class="form-subtitle">Enter your visitor details and snap a profile picture to generate your official VSU digital QR pass. Fields marked with <span class="text-danger fw-bold">*</span> are required.</p>
+        <p class="form-subtitle">Use your active email address and details to register and receive your pass confirmation. Required fields are marked with <span class="text-danger fw-bold">*</span>.</p>
 
-        <!-- Display error alert if server-side validation fails -->
+        <!-- Error message banner -->
         <?php if ($error): ?>
             <div class="alert alert-danger py-2 px-3 mb-3 text-center small border-0 rounded-3">
                 <i class="fa-solid fa-triangle-exclamation me-1"></i> <?= htmlspecialchars($error) ?>
@@ -227,7 +321,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="invalid-feedback small">Please enter your full name.</div>
                 </div>
                 <div class="col-md-6 mb-3">
-                    <!-- 11-digit numeric contact number input -->
+                    <!-- Strictly 11-digit contact number -->
                     <label class="form-label">Contact Number (11 digits) <span class="text-danger">*</span></label>
                     <input
                         type="tel"
@@ -242,7 +336,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         required
                     >
                     <div class="form-text small text-muted">Must be strictly 11 digits.</div>
-                    <div class="invalid-feedback small">Please enter a valid 11-digit contact number.</div>
+                    <div class="invalid-feedback small">Contact number must be strictly 11 digits.</div>
                 </div>
             </div>
 
@@ -278,20 +372,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <div class="mb-3">
-                <label class="form-label">Email address <span class="text-danger">*</span></label>
-                <input type="email" name="email" class="form-control" placeholder="visitor@gmail.com" value="<?= htmlspecialchars($form_data['email']) ?>" required>
+                <!-- Real email address used for login and notification -->
+                <label class="form-label">Email Address (for Login & Notification) <span class="text-danger">*</span></label>
+                <input type="email" name="email" id="emailInput" class="form-control" placeholder="yourname@gmail.com" value="<?= htmlspecialchars($form_data['email']) ?>" required>
+                <div class="form-text small text-muted">We will send your account and pass confirmation to this email.</div>
                 <div class="invalid-feedback small">Please enter a valid email address.</div>
             </div>
 
             <div class="row">
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Password <span class="text-danger">*</span></label>
-                    <input type="password" name="password" class="form-control" required>
-                    <div class="invalid-feedback small">Please enter a password.</div>
+                    <!-- Alphanumeric password requirement -->
+                    <label class="form-label">Password (Alphanumeric) <span class="text-danger">*</span></label>
+                    <input
+                        type="password"
+                        name="password"
+                        id="passwordInput"
+                        class="form-control"
+                        minlength="8"
+                        pattern="(?=.*[A-Za-z])(?=.*[0-9])[A-Za-z0-9]{8,}"
+                        required
+                    >
+                    <div class="form-text small text-muted">At least 8 characters with letters &amp; numbers.</div>
+                    <div class="invalid-feedback small">Use at least 8 alphanumeric characters (letters and numbers).</div>
                 </div>
                 <div class="col-md-6 mb-3">
-                    <label class="form-label">Confirm password <span class="text-danger">*</span></label>
-                    <input type="password" name="confirm_password" class="form-control" required>
+                    <label class="form-label">Confirm Password <span class="text-danger">*</span></label>
+                    <input type="password" name="confirm_password" id="confirmPasswordInput" class="form-control" required>
                     <div class="invalid-feedback small">Please confirm your password.</div>
                 </div>
             </div>
@@ -308,7 +414,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <img id="preview-img" src="" alt="Preview" class="rounded-circle border mt-1" style="width: 70px; height: 70px; object-fit: cover; display: none;" />
                     </div>
                 </div>
-                <!-- Hidden input to store the Base64 encoded snapshot -->
+                <!-- Hidden input holding Base64 captured photo -->
                 <input type="hidden" name="profile_pic_base64" id="profile_pic_base64" required>
             </div>
 
@@ -325,7 +431,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php else: ?>
         <div class="text-center">
             <h3 class="text-success fw-bold mb-1">Account Created Successfully!</h3>
-            <p class="text-muted small mb-4">Your official VSU visitor account, profile photo, and QR pass have been generated.</p>
+            <p class="text-muted small mb-2">Your official VSU visitor account, profile photo, and QR pass have been generated.</p>
+            <?php if (!empty($email_notice)): ?>
+                <div class="alert alert-info py-2 px-3 small mb-4">
+                    <i class="fa-solid fa-envelope me-1"></i> <?= htmlspecialchars($email_notice) ?>
+                </div>
+            <?php endif; ?>
             
             <div class="border p-4 rounded bg-light mb-4 text-start">
                 <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-3">
@@ -361,7 +472,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
 
         <script>
-            // Generate QR code using the newly created Visitor ID
+            // Render QR code using generated Visitor ID
             new QRCode(document.getElementById("qrcode"), {
                 text: "<?= $new_visitor['visitor_id'] ?>",
                 width: 100,
@@ -372,7 +483,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </div>
 
 <script>
-// Camera capture and client-side form validation script
+// Camera capture and form validation logic
 const video = document.getElementById('video');
 const canvas = document.getElementById('canvas');
 const snapButton = document.getElementById('snap');
@@ -380,8 +491,10 @@ const previewImg = document.getElementById('preview-img');
 const base64Input = document.getElementById('profile_pic_base64');
 const registrationForm = document.getElementById('registrationForm');
 const contactInput = document.getElementById('contact_no');
+const passwordInput = document.getElementById('passwordInput');
+const confirmPasswordInput = document.getElementById('confirmPasswordInput');
 
-// Restrict contact number input to numeric digits only (max 11 characters)
+// Allow only digits and up to 11 characters in contact number
 if (contactInput) {
     contactInput.addEventListener('input', function() {
         this.value = this.value.replace(/\D/g, '').slice(0, 11);
@@ -392,12 +505,12 @@ if (contactInput) {
 }
 
 if (video && registrationForm) {
-    // Request access to the user's webcam stream
+    // Open webcam stream for visitor profile photo
     navigator.mediaDevices.getUserMedia({ video: true, audio: false })
         .then(stream => { video.srcObject = stream; })
         .catch(err => { console.log("Camera access denied or unavailable."); });
 
-    // Capture a frame from the video stream and convert it to a Base64 PNG string
+    // Capture current frame into Base64 image string
     snapButton.addEventListener('click', function() {
         const context = canvas.getContext('2d');
         context.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -408,11 +521,11 @@ if (video && registrationForm) {
         alert("Photo captured successfully!");
     });
 
-    // Prevent form submission if any required field is empty or phone number is not 11 digits
+    // Block submission if required fields are empty, phone != 11 digits, or password isn't alphanumeric
     registrationForm.addEventListener('submit', function(e) {
         let isValid = true;
+        let customAlertMessage = '';
 
-        // Check all visible required inputs, selects, and textareas
         const requiredFields = registrationForm.querySelectorAll('[required]:not([type="hidden"])');
         requiredFields.forEach(field => {
             if (!field.value.trim()) {
@@ -423,23 +536,49 @@ if (video && registrationForm) {
             }
         });
 
-        // Validate contact number length and numeric format (strictly 11 digits)
+        if (!isValid) {
+            customAlertMessage = "Please fill in all required fields marked with an asterisk (*).";
+        }
+
+        // Validate 11-digit contact number
         const phoneValue = contactInput ? contactInput.value.trim() : '';
         const isPhoneValid = /^[0-9]{11}$/.test(phoneValue);
-        if (contactInput && !isPhoneValid) {
+        if (contactInput && phoneValue !== '' && !isPhoneValid) {
             contactInput.classList.add('is-invalid');
             isValid = false;
+            if (!customAlertMessage) {
+                customAlertMessage = "Contact number must be strictly 11 digits.";
+            }
+        }
+
+        // Validate alphanumeric password (min 8 chars, letters + numbers)
+        const passValue = passwordInput ? passwordInput.value : '';
+        const confirmValue = confirmPasswordInput ? confirmPasswordInput.value : '';
+        const isAlphanumeric = /^(?=.*[A-Za-z])(?=.*[0-9])[A-Za-z0-9]{8,}$/.test(passValue);
+
+        if (passwordInput && passValue !== '' && !isAlphanumeric) {
+            passwordInput.classList.add('is-invalid');
+            isValid = false;
+            if (!customAlertMessage) {
+                customAlertMessage = "Password must be at least 8 alphanumeric characters with both letters and numbers.";
+            }
+        }
+
+        if (confirmPasswordInput && confirmValue !== '' && passValue !== confirmValue) {
+            confirmPasswordInput.classList.add('is-invalid');
+            isValid = false;
+            if (!customAlertMessage) {
+                customAlertMessage = "Password and confirm password do not match!";
+            }
         }
 
         if (!isValid) {
             e.preventDefault();
-            alert(!isPhoneValid && phoneValue !== ''
-                ? "Contact number must be strictly 11 digits."
-                : "Please fill in all required fields marked with an asterisk (*).");
+            alert(customAlertMessage || "Please check your inputs and try again.");
             return;
         }
 
-        // Ensure the user has captured a profile photo before submitting
+        // Require captured photo before submitting
         if (!base64Input.value) {
             e.preventDefault();
             alert("Please click 'Capture Photo' to take your profile picture using the camera before submitting.");
