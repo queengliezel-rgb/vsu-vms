@@ -19,11 +19,37 @@ $form_data = [
 ];
 
 /**
- * Send registration confirmation email to the visitor.
- * Uses PHPMailer with SMTP environment variables if available, with mail() fallback.
+ * Send registration confirmation email to the visitor via Resend HTTPS API (port 443).
  */
 function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string $visitorId, string $office, string $purpose): array
 {
+    $apiKey = trim((string)(getenv('RESEND_API_KEY') ?: ($_ENV['RESEND_API_KEY'] ?? '')));
+    $fromEmail = trim((string)(getenv('MAIL_FROM') ?: ($_ENV['MAIL_FROM'] ?? 'onboarding@resend.dev')));
+    $fromName = trim((string)(getenv('MAIL_FROM_NAME') ?: ($_ENV['MAIL_FROM_NAME'] ?? 'VSU Visitor Management System')));
+
+    if ($apiKey === '') {
+        error_log("Resend skipped: RESEND_API_KEY is not configured.");
+        return [
+            'sent' => false,
+            'message' => 'Account created, but email notification is not configured yet (missing RESEND_API_KEY).'
+        ];
+    }
+
+    if (!filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+        return [
+            'sent' => false,
+            'message' => 'Account created, but no valid recipient email address was provided.'
+        ];
+    }
+
+    if (!function_exists('curl_init')) {
+        error_log("Resend skipped: PHP cURL extension is not enabled.");
+        return [
+            'sent' => false,
+            'message' => 'Account created, but cURL is unavailable on the server to send email notifications.'
+        ];
+    }
+
     $subject = "VSU VMS - Visitor Account & QR Pass Confirmation";
     $bodyText = "Hello {$fullName},\n\n"
               . "Your Visayas State University Visitor Management System account has been created.\n\n"
@@ -35,61 +61,61 @@ function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string 
 
     $bodyHtml = "<div style='font-family: Arial, sans-serif; line-height: 1.5; color: #222;'>"
               . "<h2 style='color: #0f5132; margin-bottom: 8px;'>VSU Visitor Management System</h2>"
-              . "<p>Hello <strong>" . htmlspecialchars($fullName) . "</strong>,</p>"
+              . "<p>Hello <strong>" . htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8') . "</strong>,</p>"
               . "<p>Your visitor account has been registered successfully. Here are your pass details:</p>"
               . "<ul>"
-              . "<li><strong>Visitor ID:</strong> " . htmlspecialchars($visitorId) . "</li>"
-              . "<li><strong>Office to Visit:</strong> " . htmlspecialchars($office) . "</li>"
-              . "<li><strong>Purpose of Visit:</strong> " . htmlspecialchars($purpose) . "</li>"
+              . "<li><strong>Visitor ID:</strong> " . htmlspecialchars($visitorId, ENT_QUOTES, 'UTF-8') . "</li>"
+              . "<li><strong>Office to Visit:</strong> " . htmlspecialchars($office, ENT_QUOTES, 'UTF-8') . "</li>"
+              . "<li><strong>Purpose of Visit:</strong> " . htmlspecialchars($purpose, ENT_QUOTES, 'UTF-8') . "</li>"
               . "</ul>"
               . "<p>You can now log in to the Visitor Portal using your registered email address and password to access your QR code.</p>"
               . "</div>";
 
-    // Attempt SMTP via PHPMailer if installed and configured via environment variables
-    $smtpHost = getenv('SMTP_HOST') ?: '';
-    $smtpUser = getenv('SMTP_USER') ?: '';
-    $smtpPass = getenv('SMTP_PASS') ?: '';
-    $smtpPort = (int)(getenv('SMTP_PORT') ?: 587);
-    $smtpFrom = getenv('SMTP_FROM') ?: ($smtpUser ?: 'no-reply@vsu.edu.ph');
-    $smtpName = getenv('SMTP_FROM_NAME') ?: 'VSU Visitor Management System';
+    $payload = [
+        'from'    => "{$fromName} <{$fromEmail}>",
+        'to'      => [$toEmail],
+        'subject' => $subject,
+        'html'    => $bodyHtml,
+        'text'    => $bodyText,
+    ];
 
-    if (class_exists('\PHPMailer\PHPMailer\PHPMailer') && $smtpHost !== '' && $smtpUser !== '' && $smtpPass !== '') {
-        try {
-            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
-            $mail->isSMTP();
-            $mail->Host       = $smtpHost;
-            $mail->SMTPAuth   = true;
-            $mail->Username   = $smtpUser;
-            $mail->Password   = $smtpPass;
-            $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS;
-            $mail->Port       = $smtpPort;
+    $ch = curl_init('https://api.resend.com/emails');
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_HTTPHEADER     => [
+            'Authorization: Bearer ' . $apiKey,
+            'Content-Type: application/json',
+        ],
+        CURLOPT_POSTFIELDS     => json_encode($payload),
+    ]);
 
-            $mail->setFrom($smtpFrom, $smtpName);
-            $mail->addAddress($toEmail, $fullName);
-            $mail->isHTML(true);
-            $mail->Subject = $subject;
-            $mail->Body    = $bodyHtml;
-            $mail->AltBody = $bodyText;
+    $response = curl_exec($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlError = curl_error($ch);
+    curl_close($ch);
 
-            $mail->send();
-            return ['sent' => true, 'message' => 'A confirmation email has been sent to ' . $toEmail . '.'];
-        } catch (\Throwable $e) {
-            error_log("PHPMailer error: " . $e->getMessage());
-            return ['sent' => false, 'message' => 'Account created, but email delivery failed. Check SMTP settings.'];
-        }
+    if ($curlError !== '') {
+        error_log("Resend cURL error for {$toEmail}: {$curlError}");
+        return [
+            'sent' => false,
+            'message' => 'Account created, but email delivery failed due to a network error.'
+        ];
     }
 
-    // Fallback to native PHP mail() if SMTP is not configured
-    $headers = "From: {$smtpName} <{$smtpFrom}>\r\n"
-             . "Reply-To: {$smtpFrom}\r\n"
-             . "MIME-Version: 1.0\r\n"
-             . "Content-Type: text/plain; charset=UTF-8\r\n";
-
-    if (@mail($toEmail, $subject, $bodyText, $headers)) {
-        return ['sent' => true, 'message' => 'A confirmation email has been sent to ' . $toEmail . '.'];
+    if ($httpCode < 200 || $httpCode >= 300) {
+        error_log("Resend API error (HTTP {$httpCode}) for {$toEmail}: {$response}");
+        return [
+            'sent' => false,
+            'message' => 'Account created, but confirmation email could not be delivered to ' . $toEmail . '.'
+        ];
     }
 
-    return ['sent' => false, 'message' => 'Account created, though automatic email sending requires SMTP setup on the server.'];
+    return [
+        'sent' => true,
+        'message' => 'A confirmation email has been sent to ' . $toEmail . '.'
+    ];
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -173,7 +199,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'profile_pic' => $profile_pic
                 ];
 
-                // Send notification to the visitor's registered email account
+                // Send notification to the visitor's registered email account via Resend
                 $mail_result = sendVisitorRegistrationEmail($email, $full_name, $visitor_id, $office, $purpose);
                 $email_notice = $mail_result['message'];
             } else {
