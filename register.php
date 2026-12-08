@@ -24,7 +24,7 @@ $form_data = [
 function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string $visitorId, string $office, string $purpose): array
 {
     $apiKey = trim((string)(getenv('RESEND_API_KEY') ?: ($_ENV['RESEND_API_KEY'] ?? '')));
-    $fromEmail = trim((string)(getenv('MAIL_FROM') ?: ($_ENV['MAIL_FROM'] ?? 'vsu.visitortrack@gmail.com')));
+    $fromEmail = trim((string)(getenv('MAIL_FROM') ?: ($_ENV['MAIL_FROM'] ?? 'onboarding@resend.dev')));
     $fromName = trim((string)(getenv('MAIL_FROM_NAME') ?: ($_ENV['MAIL_FROM_NAME'] ?? 'VSU Visitor Management System')));
 
     if ($apiKey === '') {
