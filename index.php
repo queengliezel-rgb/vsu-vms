@@ -16,32 +16,6 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
     exit;
 }
 
-// Handle security backup download and record audit event
-if (isset($_GET['download_backup']) && $_GET['download_backup'] === '1') {
-    $visitors_backup = $pdo->query("SELECT * FROM visitors ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-    $logs_backup     = $pdo->query("SELECT * FROM visitor_logs ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-
-    logAuditEvent(
-        $pdo,
-        'SECURITY_BACKUP_EXPORT',
-        'Downloaded JSON backup containing ' . count($visitors_backup) . ' visitor(s) and ' . count($logs_backup) . ' gate log(s).'
-    );
-
-    $backup_payload = [
-        'system'       => 'VSU Visitor Management System',
-        'exported_at'  => date('c'),
-        'exported_by'  => $_SESSION['username'] ?? 'admin',
-        'visitors'     => $visitors_backup,
-        'visitor_logs' => $logs_backup,
-    ];
-
-    ob_end_clean();
-    header('Content-Type: application/json; charset=utf-8');
-    header('Content-Disposition: attachment; filename="vsu_vms_backup_' . date('Y-m-d_His') . '.json"');
-    echo json_encode($backup_payload, JSON_PRETTY_PRINT);
-    exit;
-}
-
 // Handle visitor check-out action and record audit event
 if (isset($_GET['logout_id'])) {
     $log_id = intval($_GET['logout_id']);
@@ -96,10 +70,6 @@ $query .= " ORDER BY v.id DESC";
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
 $logs = $stmt->fetchAll();
-
-// Fetch recent audit logs for the security panel
-$audit_stmt = $pdo->query("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 25");
-$audit_logs = $audit_stmt->fetchAll(PDO::FETCH_ASSOC);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -173,7 +143,7 @@ $audit_logs = $audit_stmt->fetchAll(PDO::FETCH_ASSOC);
             <a href="register.php" class="btn btn-light btn-sm">
                 <i class="fa-solid fa-user-plus me-1"></i> Register Visitor
             </a>
-            <a href="#security-audit-section" class="btn btn-warning btn-sm text-dark fw-semibold">
+            <a href="audit_logs.php" class="btn btn-warning btn-sm text-dark fw-semibold">
                 <i class="fa-solid fa-shield-halved me-1"></i> Audit &amp; Backups
             </a>
             <a href="logout.php" class="btn btn-danger btn-sm" onclick="return confirm('Are you sure you want to log out?');">
@@ -351,57 +321,6 @@ $audit_logs = $audit_stmt->fetchAll(PDO::FETCH_ASSOC);
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr><td colspan="9" class="text-center p-4 text-muted">No visitor records found.</td></tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-
-    <!-- AUDIT LOGS & SECURITY BACKUPS SECTION -->
-    <div id="security-audit-section" class="card shadow-sm border-0 rounded-4 no-print">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-2">
-            <div>
-                <h5 class="mb-0 fw-bold text-success fs-6 fs-sm-5">
-                    <i class="fa-solid fa-shield-halved me-2"></i>Audit Logs &amp; Security Backups
-                </h5>
-                <small class="text-muted">Track administrative actions and export JSON snapshots of visitor &amp; gate log data.</small>
-            </div>
-            <a href="index.php?download_backup=1" class="btn btn-success btn-sm text-nowrap">
-                <i class="fa-solid fa-download me-1"></i>Download Backup (.JSON)
-            </a>
-        </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-striped table-hover align-middle mb-0 small">
-                    <thead class="table-dark">
-                        <tr>
-                            <th>#</th>
-                            <th class="text-nowrap">Timestamp</th>
-                            <th class="text-nowrap">User</th>
-                            <th>Role</th>
-                            <th class="text-nowrap">Action</th>
-                            <th>Details</th>
-                            <th class="text-nowrap">IP Address</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (count($audit_logs) > 0): ?>
-                            <?php $a_no = 1; foreach ($audit_logs as $entry): ?>
-                                <tr>
-                                    <td class="fw-bold"><?= $a_no++ ?></td>
-                                    <td class="text-nowrap"><?= htmlspecialchars($entry['created_at']) ?></td>
-                                    <td class="fw-semibold text-nowrap"><?= htmlspecialchars($entry['username']) ?></td>
-                                    <td><span class="badge bg-success"><?= htmlspecialchars($entry['role']) ?></span></td>
-                                    <td class="font-monospace text-nowrap"><?= htmlspecialchars($entry['action']) ?></td>
-                                    <td><?= htmlspecialchars($entry['details'] ?? '') ?></td>
-                                    <td class="font-monospace text-nowrap"><?= htmlspecialchars($entry['ip_address'] ?? '') ?></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr>
-                                <td colspan="7" class="text-center p-4 text-muted">No audit log events recorded yet.</td>
-                            </tr>
                         <?php endif; ?>
                     </tbody>
                 </table>
