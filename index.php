@@ -16,6 +16,70 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
     exit;
 }
 
+$flash_success = $_SESSION['flash_success'] ?? '';
+$flash_error   = $_SESSION['flash_error'] ?? '';
+unset($_SESSION['flash_success'], $_SESSION['flash_error']);
+
+// Handle UPDATE Visitor Details (CRUD - Update)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit_visitor') {
+    $visitor_id      = trim($_POST['visitor_id'] ?? '');
+    $full_name       = trim($_POST['full_name'] ?? '');
+    $contact_no      = trim($_POST['contact_no'] ?? '');
+    $email           = strtolower(trim($_POST['email'] ?? ''));
+    $sex             = trim($_POST['sex'] ?? '');
+    $address         = trim($_POST['address'] ?? '');
+    $office_to_visit = trim($_POST['office_to_visit'] ?? '');
+    $purpose         = trim($_POST['purpose'] ?? '');
+
+    if ($visitor_id === '' || $full_name === '' || $contact_no === '' || $office_to_visit === '' || $purpose === '') {
+        $_SESSION['flash_error'] = "Please fill in all required visitor fields.";
+    } elseif (!preg_match('/^[0-9]{11}$/', $contact_no)) {
+        $_SESSION['flash_error'] = "Contact number must be strictly 11 digits.";
+    } else {
+        $stmt = $pdo->prepare("UPDATE visitors 
+                               SET full_name = ?, contact_no = ?, email = ?, sex = ?, address = ?, office_to_visit = ?, purpose = ? 
+                               WHERE visitor_id = ?");
+        if ($stmt->execute([$full_name, $contact_no, $email, $sex, $address, $office_to_visit, $purpose, $visitor_id])) {
+            logAuditEvent($pdo, 'ADMIN_UPDATE_VISITOR', "Updated visitor profile for {$full_name} ({$visitor_id}).");
+            $_SESSION['flash_success'] = "Visitor record ({$visitor_id}) updated successfully.";
+        } else {
+            $_SESSION['flash_error'] = "Failed to update visitor record.";
+        }
+    }
+
+    ob_end_clean();
+    header("Location: index.php");
+    exit;
+}
+
+// Handle SAFE DELETE Visitor (CRUD - Delete, blocked if currently Inside)
+if (isset($_GET['delete_visitor_id'])) {
+    $del_vid = trim($_GET['delete_visitor_id']);
+
+    $v_stmt = $pdo->prepare("SELECT full_name FROM visitors WHERE visitor_id = ? LIMIT 1");
+    $v_stmt->execute([$del_vid]);
+    $v_row = $v_stmt->fetch(PDO::FETCH_ASSOC);
+
+    if ($v_row) {
+        $active_check = $pdo->prepare("SELECT COUNT(*) FROM visitor_logs WHERE visitor_id = ? AND status = 'Inside'");
+        $active_check->execute([$del_vid]);
+
+        if ((int)$active_check->fetchColumn() > 0) {
+            $_SESSION['flash_error'] = "Cannot delete visitor {$del_vid} while currently checked in inside campus.";
+        } else {
+            $pdo->prepare("DELETE FROM visitor_logs WHERE visitor_id = ?")->execute([$del_vid]);
+            $pdo->prepare("DELETE FROM visitors WHERE visitor_id = ?")->execute([$del_vid]);
+
+            logAuditEvent($pdo, 'ADMIN_DELETE_VISITOR', "Deleted visitor record {$v_row['full_name']} ({$del_vid}).");
+            $_SESSION['flash_success'] = "Visitor record ({$del_vid}) has been deleted and recorded in audit logs.";
+        }
+    }
+
+    ob_end_clean();
+    header("Location: index.php");
+    exit;
+}
+
 // Handle visitor check-out action and record audit event
 if (isset($_GET['logout_id'])) {
     $log_id = intval($_GET['logout_id']);
@@ -30,6 +94,7 @@ if (isset($_GET['logout_id'])) {
     if ($stmt->rowCount() > 0) {
         $logged_vid = $target_log['visitor_id'] ?? 'Unknown ID';
         logAuditEvent($pdo, 'VISITOR_CHECK_OUT', "Checked out visitor ID {$logged_vid} (Log #{$log_id}).");
+        $_SESSION['flash_success'] = "Visitor {$logged_vid} checked out successfully.";
     }
 
     ob_end_clean();
@@ -137,6 +202,9 @@ $logs = $stmt->fetchAll();
             <span class="text-white small text-center text-lg-start me-lg-2">
                 <i class="fa-solid fa-user-shield me-1"></i> Admin: <?= htmlspecialchars($_SESSION['username'] ?? '') ?>
             </span>
+            <a href="manage_guards.php" class="btn btn-outline-light btn-sm">
+                <i class="fa-solid fa-user-lock me-1"></i> Manage Guards
+            </a>
             <a href="visitor_records.php" class="btn btn-outline-light btn-sm">
                 <i class="fa-solid fa-qrcode me-1"></i> QR Directory
             </a>
@@ -160,6 +228,20 @@ $logs = $stmt->fetchAll();
         <p class="text-muted">Visitor Log Summary &amp; Official Report</p>
         <hr>
     </div>
+
+    <?php if ($flash_success): ?>
+        <div class="alert alert-success alert-dismissible fade show no-print small" role="alert">
+            <i class="fa-solid fa-circle-check me-1"></i> <?= htmlspecialchars($flash_success) ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    <?php endif; ?>
+
+    <?php if ($flash_error): ?>
+        <div class="alert alert-danger alert-dismissible fade show no-print small" role="alert">
+            <i class="fa-solid fa-triangle-exclamation me-1"></i> <?= htmlspecialchars($flash_error) ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    <?php endif; ?>
 
     <!-- METRIC CARDS -->
     <div class="row g-3 mb-4 no-print">
@@ -251,7 +333,9 @@ $logs = $stmt->fetchAll();
                                 }
                                 
                                 // Safe ID variables for modal attributes
-                                $modal_id = 'profileModal' . preg_replace('/[^a-zA-Z0-9_-]/', '', $log['visitor_id']);
+                                $safe_vid = preg_replace('/[^a-zA-Z0-9_-]/', '', $log['visitor_id']);
+                                $modal_id = 'profileModal' . $safe_vid;
+                                $edit_modal_id = 'editModal' . $safe_vid;
                             ?>
                             <tr>
                                 <td class="fw-bold"><?= $no++ ?></td>
@@ -278,11 +362,24 @@ $logs = $stmt->fetchAll();
                                         <i class="fa-solid fa-eye"></i>
                                     </button>
 
+                                    <!-- Edit Visitor Modal Trigger (CRUD - Update) -->
+                                    <button type="button" class="btn btn-warning btn-sm text-dark me-1" data-bs-toggle="modal" data-bs-target="#<?= $edit_modal_id ?>" title="Edit Visitor">
+                                        <i class="fa-solid fa-pen-to-square"></i>
+                                    </button>
+
                                     <?php if ($log['status'] === 'Inside'): ?>
                                         <a href="index.php?logout_id=<?= (int)$log['log_id'] ?>" 
                                            class="btn btn-danger btn-sm" 
                                            onclick="return confirm('Log out <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>?');">
                                            Log Out
+                                        </a>
+                                    <?php else: ?>
+                                        <!-- Safe Delete Visitor (CRUD - Delete) -->
+                                        <a href="index.php?delete_visitor_id=<?= urlencode($log['visitor_id']) ?>" 
+                                           class="btn btn-outline-danger btn-sm" 
+                                           title="Delete Visitor"
+                                           onclick="return confirm('Delete visitor <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?> (<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>)? This will be logged in Audit Logs.');">
+                                           <i class="fa-solid fa-trash"></i>
                                         </a>
                                     <?php endif; ?>
                                 </td>
@@ -316,7 +413,70 @@ $logs = $stmt->fetchAll();
                                 </div>
                               </div>
                             </div>
-                            <!-- End Modal -->
+                            <!-- End Profile Modal -->
+
+                            <!-- Modal for Editing Visitor Details (CRUD - Update) -->
+                            <div class="modal fade" id="<?= $edit_modal_id ?>" tabindex="-1" aria-hidden="true">
+                              <div class="modal-dialog modal-dialog-centered">
+                                <form method="POST" class="modal-content">
+                                  <div class="modal-header bg-warning text-dark">
+                                    <h5 class="modal-title fw-bold"><i class="fa-solid fa-pen-to-square me-2"></i>Edit Visitor Details</h5>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                  </div>
+                                  <div class="modal-body small">
+                                      <input type="hidden" name="action" value="edit_visitor">
+                                      <input type="hidden" name="visitor_id" value="<?= htmlspecialchars($log['visitor_id']) ?>">
+
+                                      <div class="mb-2">
+                                          <label class="form-label fw-semibold">Visitor ID</label>
+                                          <input type="text" class="form-control form-control-sm font-monospace" value="<?= htmlspecialchars($log['visitor_id']) ?>" disabled>
+                                      </div>
+                                      <div class="mb-2">
+                                          <label class="form-label fw-semibold">Full Name *</label>
+                                          <input type="text" name="full_name" class="form-control form-control-sm" value="<?= htmlspecialchars($log['full_name']) ?>" required>
+                                      </div>
+                                      <div class="row g-2 mb-2">
+                                          <div class="col-6">
+                                              <label class="form-label fw-semibold">Contact No (11 digits) *</label>
+                                              <input type="text" name="contact_no" maxlength="11" pattern="[0-9]{11}" class="form-control form-control-sm" value="<?= htmlspecialchars($log['contact_no'] ?? '') ?>" required>
+                                          </div>
+                                          <div class="col-6">
+                                              <label class="form-label fw-semibold">Sex</label>
+                                              <select name="sex" class="form-select form-select-sm">
+                                                  <option value="" <?= empty($log['sex']) ? 'selected' : '' ?>>Select</option>
+                                                  <option value="Male" <?= ($log['sex'] ?? '') === 'Male' ? 'selected' : '' ?>>Male</option>
+                                                  <option value="Female" <?= ($log['sex'] ?? '') === 'Female' ? 'selected' : '' ?>>Female</option>
+                                                  <option value="Other" <?= ($log['sex'] ?? '') === 'Other' ? 'selected' : '' ?>>Other</option>
+                                              </select>
+                                          </div>
+                                      </div>
+                                      <div class="mb-2">
+                                          <label class="form-label fw-semibold">Email Address</label>
+                                          <input type="email" name="email" class="form-control form-control-sm" value="<?= htmlspecialchars($log['email'] ?? '') ?>">
+                                      </div>
+                                      <div class="mb-2">
+                                          <label class="form-label fw-semibold">Address</label>
+                                          <input type="text" name="address" class="form-control form-control-sm" value="<?= htmlspecialchars($log['address'] ?? '') ?>">
+                                      </div>
+                                      <div class="row g-2">
+                                          <div class="col-6">
+                                              <label class="form-label fw-semibold">Office to Visit *</label>
+                                              <input type="text" name="office_to_visit" class="form-control form-control-sm" value="<?= htmlspecialchars($log['office_to_visit']) ?>" required>
+                                          </div>
+                                          <div class="col-6">
+                                              <label class="form-label fw-semibold">Purpose *</label>
+                                              <input type="text" name="purpose" class="form-control form-control-sm" value="<?= htmlspecialchars($log['purpose']) ?>" required>
+                                          </div>
+                                      </div>
+                                  </div>
+                                  <div class="modal-footer">
+                                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                                    <button type="submit" class="btn btn-success btn-sm fw-semibold">Save Changes</button>
+                                  </div>
+                                </form>
+                              </div>
+                            </div>
+                            <!-- End Edit Modal -->
 
                             <?php endforeach; ?>
                         <?php else: ?>
