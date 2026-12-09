@@ -319,7 +319,6 @@ $logs = $stmt->fetchAll();
                             <?php 
                             $no = 1;
                             foreach ($logs as $log): 
-                                // Resolve profile picture path for Base64 data URIs and legacy filenames
                                 $raw_pic = $log['profile_pic'] ?? '';
                                 $is_base64 = (strpos($raw_pic, 'data:image/') === 0);
 
@@ -332,10 +331,8 @@ $logs = $stmt->fetchAll();
                                     $pic = "uploads/default.png";
                                 }
                                 
-                                // Safe ID variables for modal attributes
                                 $safe_vid = preg_replace('/[^a-zA-Z0-9_-]/', '', $log['visitor_id']);
                                 $modal_id = 'profileModal' . $safe_vid;
-                                $edit_modal_id = 'editModal' . $safe_vid;
                             ?>
                             <tr>
                                 <td class="fw-bold"><?= $no++ ?></td>
@@ -362,8 +359,20 @@ $logs = $stmt->fetchAll();
                                         <i class="fa-solid fa-eye"></i>
                                     </button>
 
-                                    <!-- Edit Visitor Modal Trigger (CRUD - Update) -->
-                                    <button type="button" class="btn btn-warning btn-sm text-dark me-1" data-bs-toggle="modal" data-bs-target="#<?= $edit_modal_id ?>" title="Edit Visitor">
+                                    <!-- Edit Visitor Button (opens shared Edit Modal cleanly) -->
+                                    <button type="button"
+                                            class="btn btn-warning btn-sm text-dark me-1 btn-edit-visitor"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#editVisitorModal"
+                                            data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
+                                            data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
+                                            data-contact="<?= htmlspecialchars($log['contact_no'] ?? '', ENT_QUOTES) ?>"
+                                            data-sex="<?= htmlspecialchars($log['sex'] ?? '', ENT_QUOTES) ?>"
+                                            data-email="<?= htmlspecialchars($log['email'] ?? '', ENT_QUOTES) ?>"
+                                            data-address="<?= htmlspecialchars($log['address'] ?? '', ENT_QUOTES) ?>"
+                                            data-office="<?= htmlspecialchars($log['office_to_visit'], ENT_QUOTES) ?>"
+                                            data-purpose="<?= htmlspecialchars($log['purpose'], ENT_QUOTES) ?>"
+                                            title="Edit Visitor">
                                         <i class="fa-solid fa-pen-to-square"></i>
                                     </button>
 
@@ -374,7 +383,6 @@ $logs = $stmt->fetchAll();
                                            Log Out
                                         </a>
                                     <?php else: ?>
-                                        <!-- Safe Delete Visitor (CRUD - Delete) -->
                                         <a href="index.php?delete_visitor_id=<?= urlencode($log['visitor_id']) ?>" 
                                            class="btn btn-outline-danger btn-sm" 
                                            title="Delete Visitor"
@@ -413,70 +421,7 @@ $logs = $stmt->fetchAll();
                                 </div>
                               </div>
                             </div>
-                            <!-- End Profile Modal -->
-
-                            <!-- Modal for Editing Visitor Details (CRUD - Update) -->
-                            <div class="modal fade" id="<?= $edit_modal_id ?>" tabindex="-1" aria-hidden="true">
-                              <div class="modal-dialog modal-dialog-centered">
-                                <form method="POST" class="modal-content">
-                                  <div class="modal-header bg-warning text-dark">
-                                    <h5 class="modal-title fw-bold"><i class="fa-solid fa-pen-to-square me-2"></i>Edit Visitor Details</h5>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                                  </div>
-                                  <div class="modal-body small">
-                                      <input type="hidden" name="action" value="edit_visitor">
-                                      <input type="hidden" name="visitor_id" value="<?= htmlspecialchars($log['visitor_id']) ?>">
-
-                                      <div class="mb-2">
-                                          <label class="form-label fw-semibold">Visitor ID</label>
-                                          <input type="text" class="form-control form-control-sm font-monospace" value="<?= htmlspecialchars($log['visitor_id']) ?>" disabled>
-                                      </div>
-                                      <div class="mb-2">
-                                          <label class="form-label fw-semibold">Full Name *</label>
-                                          <input type="text" name="full_name" class="form-control form-control-sm" value="<?= htmlspecialchars($log['full_name']) ?>" required>
-                                      </div>
-                                      <div class="row g-2 mb-2">
-                                          <div class="col-6">
-                                              <label class="form-label fw-semibold">Contact No (11 digits) *</label>
-                                              <input type="text" name="contact_no" maxlength="11" pattern="[0-9]{11}" class="form-control form-control-sm" value="<?= htmlspecialchars($log['contact_no'] ?? '') ?>" required>
-                                          </div>
-                                          <div class="col-6">
-                                              <label class="form-label fw-semibold">Sex</label>
-                                              <select name="sex" class="form-select form-select-sm">
-                                                  <option value="" <?= empty($log['sex']) ? 'selected' : '' ?>>Select</option>
-                                                  <option value="Male" <?= ($log['sex'] ?? '') === 'Male' ? 'selected' : '' ?>>Male</option>
-                                                  <option value="Female" <?= ($log['sex'] ?? '') === 'Female' ? 'selected' : '' ?>>Female</option>
-                                                  <option value="Other" <?= ($log['sex'] ?? '') === 'Other' ? 'selected' : '' ?>>Other</option>
-                                              </select>
-                                          </div>
-                                      </div>
-                                      <div class="mb-2">
-                                          <label class="form-label fw-semibold">Email Address</label>
-                                          <input type="email" name="email" class="form-control form-control-sm" value="<?= htmlspecialchars($log['email'] ?? '') ?>">
-                                      </div>
-                                      <div class="mb-2">
-                                          <label class="form-label fw-semibold">Address</label>
-                                          <input type="text" name="address" class="form-control form-control-sm" value="<?= htmlspecialchars($log['address'] ?? '') ?>">
-                                      </div>
-                                      <div class="row g-2">
-                                          <div class="col-6">
-                                              <label class="form-label fw-semibold">Office to Visit *</label>
-                                              <input type="text" name="office_to_visit" class="form-control form-control-sm" value="<?= htmlspecialchars($log['office_to_visit']) ?>" required>
-                                          </div>
-                                          <div class="col-6">
-                                              <label class="form-label fw-semibold">Purpose *</label>
-                                              <input type="text" name="purpose" class="form-control form-control-sm" value="<?= htmlspecialchars($log['purpose']) ?>" required>
-                                          </div>
-                                      </div>
-                                  </div>
-                                  <div class="modal-footer">
-                                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                                    <button type="submit" class="btn btn-success btn-sm fw-semibold">Save Changes</button>
-                                  </div>
-                                </form>
-                              </div>
-                            </div>
-                            <!-- End Edit Modal -->
+                            <!-- End Modal -->
 
                             <?php endforeach; ?>
                         <?php else: ?>
@@ -489,7 +434,87 @@ $logs = $stmt->fetchAll();
     </div>
 </div>
 
+<!-- SHARED EDIT VISITOR MODAL (Outside table-responsive so layout never clips) -->
+<div class="modal fade" id="editVisitorModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" class="modal-content">
+      <div class="modal-header bg-warning text-dark">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-pen-to-square me-2"></i>Edit Visitor Details</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body small">
+          <input type="hidden" name="action" value="edit_visitor">
+          <input type="hidden" name="visitor_id" id="editVisitorIdHidden">
+
+          <div class="mb-2">
+              <label class="form-label fw-semibold">Visitor ID</label>
+              <input type="text" id="editVisitorIdDisplay" class="form-control form-control-sm font-monospace" disabled>
+          </div>
+          <div class="mb-2">
+              <label class="form-label fw-semibold">Full Name *</label>
+              <input type="text" name="full_name" id="editFullName" class="form-control form-control-sm" required>
+          </div>
+          <div class="row g-2 mb-2">
+              <div class="col-6">
+                  <label class="form-label fw-semibold">Contact No (11 digits) *</label>
+                  <input type="text" name="contact_no" id="editContactNo" maxlength="11" pattern="[0-9]{11}" class="form-control form-control-sm" required>
+              </div>
+              <div class="col-6">
+                  <label class="form-label fw-semibold">Sex</label>
+                  <select name="sex" id="editSex" class="form-select form-select-sm">
+                      <option value="">Select</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                  </select>
+              </div>
+          </div>
+          <div class="mb-2">
+              <label class="form-label fw-semibold">Email Address</label>
+              <input type="email" name="email" id="editEmail" class="form-control form-control-sm">
+          </div>
+          <div class="mb-2">
+              <label class="form-label fw-semibold">Address</label>
+              <input type="text" name="address" id="editAddress" class="form-control form-control-sm">
+          </div>
+          <div class="row g-2">
+              <div class="col-6">
+                  <label class="form-label fw-semibold">Office to Visit *</label>
+                  <input type="text" name="office_to_visit" id="editOffice" class="form-control form-control-sm" required>
+              </div>
+              <div class="col-6">
+                  <label class="form-label fw-semibold">Purpose *</label>
+                  <input type="text" name="purpose" id="editPurpose" class="form-control form-control-sm" required>
+              </div>
+          </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-success btn-sm fw-semibold">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Bootstrap JS Bundle -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.btn-edit-visitor').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const vid = this.getAttribute('data-id') || '';
+            document.getElementById('editVisitorIdHidden').value = vid;
+            document.getElementById('editVisitorIdDisplay').value = vid;
+            document.getElementById('editFullName').value = this.getAttribute('data-name') || '';
+            document.getElementById('editContactNo').value = this.getAttribute('data-contact') || '';
+            document.getElementById('editSex').value = this.getAttribute('data-sex') || '';
+            document.getElementById('editEmail').value = this.getAttribute('data-email') || '';
+            document.getElementById('editAddress').value = this.getAttribute('data-address') || '';
+            document.getElementById('editOffice').value = this.getAttribute('data-office') || '';
+            document.getElementById('editPurpose').value = this.getAttribute('data-purpose') || '';
+        });
+    });
+});
+</script>
 </body>
 </html>
