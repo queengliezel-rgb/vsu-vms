@@ -342,17 +342,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         .pic-icon-btn {
             background: transparent;
             border: none;
-            padding: 6px;
-            color: #495057;
-            font-size: 1.65rem;
+            padding: 4px;
             line-height: 1;
             cursor: pointer;
-            transition: transform 0.15s ease, color 0.15s ease;
+            transition: transform 0.18s ease, filter 0.18s ease;
+            filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.16));
         }
 
         .pic-icon-btn:hover {
-            color: #212529;
-            transform: scale(1.08);
+            transform: scale(1.12);
+            filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.24));
+        }
+
+        .pic-icon-btn:active {
+            transform: scale(0.97);
         }
 
         #qrcode img,
@@ -499,13 +502,94 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="mb-4">
                 <label class="form-label fw-bold">Profile Picture <span class="text-danger">*</span></label>
                 <div class="text-center border p-3 rounded bg-light">
-                    <!-- Camera & Gallery Icons Only -->
+                    <!-- Realistic Full-Color Camera & Gallery Icons Only -->
                     <div class="d-flex justify-content-center align-items-center gap-4 mb-2">
                         <button type="button" id="cameraIconBtn" class="pic-icon-btn" aria-label="Camera" title="Camera">
-                            <i class="fa-solid fa-camera"></i>
+                            <svg width="48" height="48" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <defs>
+                                    <linearGradient id="camBody" x1="8" y1="16" x2="56" y2="52" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#4B5563"/>
+                                        <stop offset="50%" stop-color="#1F2937"/>
+                                        <stop offset="100%" stop-color="#111827"/>
+                                    </linearGradient>
+                                    <linearGradient id="camTop" x1="20" y1="10" x2="44" y2="20" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#E5E7EB"/>
+                                        <stop offset="100%" stop-color="#9CA3AF"/>
+                                    </linearGradient>
+                                    <radialGradient id="camLens" cx="32" cy="34" r="14" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#38BDF8"/>
+                                        <stop offset="45%" stop-color="#1D4ED8"/>
+                                        <stop offset="80%" stop-color="#0F172A"/>
+                                        <stop offset="100%" stop-color="#020617"/>
+                                    </radialGradient>
+                                    <linearGradient id="lensRim" x1="18" y1="20" x2="46" y2="48" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#F3F4F6"/>
+                                        <stop offset="50%" stop-color="#9CA3AF"/>
+                                        <stop offset="100%" stop-color="#4B5563"/>
+                                    </linearGradient>
+                                </defs>
+                                <!-- Shutter button -->
+                                <rect x="12" y="13" width="8" height="4" rx="1.5" fill="#FBBF24"/>
+                                <!-- Top prism housing -->
+                                <path d="M22 17L25 11H39L42 17H22Z" fill="url(#camTop)"/>
+                                <!-- Main camera body -->
+                                <rect x="6" y="17" width="52" height="35" rx="8" fill="url(#camBody)"/>
+                                <!-- Metallic top trim -->
+                                <path d="M6 23C6 19.6863 8.68629 17 12 17H52C55.3137 17 58 19.6863 58 23V24H6V23Z" fill="#D1D5DB" fill-opacity="0.25"/>
+                                <!-- Flash window -->
+                                <rect x="46" y="21" width="7" height="4.5" rx="1.5" fill="#FEF08A" stroke="#F59E0B" stroke-width="0.8"/>
+                                <!-- Outer metallic lens ring -->
+                                <circle cx="32" cy="35" r="13.5" fill="url(#lensRim)"/>
+                                <!-- Inner dark barrel -->
+                                <circle cx="32" cy="35" r="11" fill="#111827"/>
+                                <!-- Glass optical element -->
+                                <circle cx="32" cy="35" r="8.8" fill="url(#camLens)"/>
+                                <!-- Aperture inner ring -->
+                                <circle cx="32" cy="35" r="4.5" fill="#090D16" stroke="#60A5FA" stroke-width="0.8" stroke-opacity="0.6"/>
+                                <!-- Glass specular reflections -->
+                                <ellipse cx="28.5" cy="31" rx="2.6" ry="1.6" transform="rotate(-30 28.5 31)" fill="#FFFFFF" fill-opacity="0.85"/>
+                                <circle cx="35.5" cy="38.5" r="1.1" fill="#BAE6FD" fill-opacity="0.75"/>
+                            </svg>
                         </button>
+
                         <button type="button" id="galleryIconBtn" class="pic-icon-btn" aria-label="Gallery" title="Gallery">
-                            <i class="fa-solid fa-images"></i>
+                            <svg width="48" height="48" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <defs>
+                                    <linearGradient id="galBack" x1="12" y1="8" x2="54" y2="48" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#F472B6"/>
+                                        <stop offset="100%" stop-color="#8B5CF6"/>
+                                    </linearGradient>
+                                    <linearGradient id="galSky" x1="8" y1="14" x2="48" y2="46" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#38BDF8"/>
+                                        <stop offset="60%" stop-color="#60A5FA"/>
+                                        <stop offset="100%" stop-color="#93C5FD"/>
+                                    </linearGradient>
+                                    <linearGradient id="galMtn1" x1="12" y1="30" x2="34" y2="50" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#10B981"/>
+                                        <stop offset="100%" stop-color="#047857"/>
+                                    </linearGradient>
+                                    <linearGradient id="galMtn2" x1="26" y1="34" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#34D399"/>
+                                        <stop offset="100%" stop-color="#059669"/>
+                                    </linearGradient>
+                                </defs>
+                                <!-- Back tilted photo card -->
+                                <g transform="rotate(8 36 30)">
+                                    <rect x="14" y="10" width="40" height="36" rx="7" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1"/>
+                                    <rect x="17" y="13" width="34" height="26" rx="4.5" fill="url(#galBack)"/>
+                                </g>
+                                <!-- Front polaroid/photo frame -->
+                                <rect x="8" y="14" width="42" height="38" rx="8" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1"/>
+                                <!-- Sky viewport -->
+                                <rect x="11.5" y="17.5" width="35" height="27" rx="5" fill="url(#galSky)"/>
+                                <!-- Warm glowing sun -->
+                                <circle cx="38" cy="24.5" r="4" fill="#FDE047"/>
+                                <circle cx="38" cy="24.5" r="5.5" fill="#FEF08A" fill-opacity="0.35"/>
+                                <!-- Back mountain peak -->
+                                <path d="M24 44.5L35 30.5L46.5 44.5H24Z" fill="url(#galMtn2)"/>
+                                <!-- Front mountain peak -->
+                                <path d="M11.5 44.5L23.5 28.5L36.5 44.5H11.5Z" fill="url(#galMtn1)"/>
+                            </svg>
                         </button>
                     </div>
 
