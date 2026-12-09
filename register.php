@@ -108,7 +108,7 @@ function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string 
         error_log("Resend API error (HTTP {$httpCode}) for {$toEmail}: {$response}");
         return [
             'sent' => false,
-            'message' => 'Account created, but confirmation email could not be delivered to ' . $toEmail . '.'
+            'message' => ''
         ];
     }
 
