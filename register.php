@@ -46,7 +46,7 @@ function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string 
         error_log("Resend skipped: PHP cURL extension is not enabled.");
         return [
             'sent' => false,
-            'message' => 'Account created, but cURL is unavailable on the server to send email notifications.'
+            'message' => ''
         ];
     }
 
