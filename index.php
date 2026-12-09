@@ -161,6 +161,29 @@ $logs = $stmt->fetchAll();
             background-color: var(--vsu-green);
         }
 
+        .navbar-vsu .nav-btn-compact {
+            padding: 4px 9px;
+            font-size: 0.76rem;
+            line-height: 1.2;
+            border-radius: 6px;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+        }
+
+        .navbar-vsu .nav-btn-compact i {
+            font-size: 0.75rem;
+        }
+
+        .navbar-vsu .admin-label-single {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #fff;
+            white-space: nowrap;
+        }
+
         @media (max-width: 575.98px) {
             .filter-form {
                 width: 100%;
@@ -191,31 +214,31 @@ $logs = $stmt->fetchAll();
 <!-- NAVIGATION BAR -->
 <nav class="navbar navbar-expand-lg navbar-dark navbar-vsu shadow-sm mb-3 mb-lg-4 no-print">
   <div class="container">
-    <a class="navbar-brand fw-bold fs-6 fs-sm-5" href="index.php">
+    <a class="navbar-brand fw-bold fs-6" href="index.php">
         <i class="fa-solid fa-university text-warning me-2"></i>Visayas State University - Visitor System
     </a>
     <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#adminNavbar" aria-controls="adminNavbar" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
     </button>
     <div class="collapse navbar-collapse" id="adminNavbar">
-        <div class="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center ms-lg-auto gap-2 mt-3 mt-lg-0">
-            <span class="text-white small text-center text-lg-start me-lg-2">
-                <i class="fa-solid fa-user-shield me-1"></i> Admin: <?= htmlspecialchars($_SESSION['username'] ?? '') ?>
+        <div class="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center ms-lg-auto gap-1 gap-lg-2 mt-3 mt-lg-0">
+            <span class="admin-label-single text-center text-lg-start me-lg-1">
+                <i class="fa-solid fa-user-shield text-warning me-1"></i>Admin
             </span>
-            <a href="manage_guards.php" class="btn btn-outline-light btn-sm">
-                <i class="fa-solid fa-user-lock me-1"></i> Manage Guards
+            <a href="manage_guards.php" class="btn btn-outline-light nav-btn-compact">
+                <i class="fa-solid fa-user-lock"></i><span>Manage Guards</span>
             </a>
-            <a href="visitor_records.php" class="btn btn-outline-light btn-sm">
-                <i class="fa-solid fa-qrcode me-1"></i> QR Directory
+            <a href="visitor_records.php" class="btn btn-outline-light nav-btn-compact">
+                <i class="fa-solid fa-qrcode"></i><span>QR Directory</span>
             </a>
-            <a href="register.php" class="btn btn-light btn-sm">
-                <i class="fa-solid fa-user-plus me-1"></i> Register Visitor
+            <a href="register.php" class="btn btn-light nav-btn-compact">
+                <i class="fa-solid fa-user-plus"></i><span>Register Visitor</span>
             </a>
-            <a href="audit_logs.php" class="btn btn-warning btn-sm text-dark fw-semibold">
-                <i class="fa-solid fa-shield-halved me-1"></i> Audit &amp; Backups
+            <a href="audit_logs.php" class="btn btn-warning nav-btn-compact text-dark fw-semibold">
+                <i class="fa-solid fa-shield-halved"></i><span>Audit &amp; Backups</span>
             </a>
-            <a href="logout.php" class="btn btn-danger btn-sm" onclick="return confirm('Are you sure you want to log out?');">
-                <i class="fa-solid fa-right-from-bracket me-1"></i> Logout
+            <a href="logout.php" class="btn btn-danger nav-btn-compact" onclick="return confirm('Are you sure you want to log out?');">
+                <i class="fa-solid fa-right-from-bracket"></i><span>Logout</span>
             </a>
         </div>
     </div>
