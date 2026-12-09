@@ -340,26 +340,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         .pic-icon-btn {
-            width: 72px;
-            height: 72px;
-            border-radius: 16px;
-            display: inline-flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 5px;
-            font-size: 0.75rem;
-            font-weight: 600;
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            background: transparent;
+            border: none;
+            padding: 6px;
+            color: #495057;
+            font-size: 1.65rem;
+            line-height: 1;
+            cursor: pointer;
+            transition: transform 0.15s ease, color 0.15s ease;
         }
 
         .pic-icon-btn:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-        }
-
-        .pic-icon-btn i {
-            font-size: 1.45rem;
+            color: #212529;
+            transform: scale(1.08);
         }
 
         #qrcode img,
@@ -506,20 +499,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="mb-4">
                 <label class="form-label fw-bold">Profile Picture <span class="text-danger">*</span></label>
                 <div class="text-center border p-3 rounded bg-light">
-                    <!-- Camera & Gallery Icon Buttons -->
-                    <div class="d-flex justify-content-center gap-4 mb-2">
-                        <button type="button" id="cameraIconBtn" class="btn btn-outline-success pic-icon-btn" aria-label="Camera" title="Use Camera">
+                    <!-- Camera & Gallery Icons Only -->
+                    <div class="d-flex justify-content-center align-items-center gap-4 mb-2">
+                        <button type="button" id="cameraIconBtn" class="pic-icon-btn" aria-label="Camera" title="Camera">
                             <i class="fa-solid fa-camera"></i>
-                            <span>Camera</span>
                         </button>
-                        <button type="button" id="galleryIconBtn" class="btn btn-outline-primary pic-icon-btn" aria-label="Gallery" title="Choose from Gallery">
+                        <button type="button" id="galleryIconBtn" class="pic-icon-btn" aria-label="Gallery" title="Gallery">
                             <i class="fa-solid fa-images"></i>
-                            <span>Gallery</span>
                         </button>
                     </div>
 
                     <div id="photoStatusMsg" class="small text-muted mb-2">
-                        Select <strong>Camera</strong> to request camera permission or <strong>Gallery</strong> to choose a photo.
+                        Tap the camera icon to request permission or the gallery icon to choose a photo.
                     </div>
 
                     <!-- Hidden Gallery File Picker -->
@@ -727,7 +718,7 @@ if (closeCameraBtn) {
     closeCameraBtn.addEventListener('click', function() {
         stopCamera();
         if (photoStatusMsg && !base64Input.value) {
-            photoStatusMsg.innerHTML = 'Select <strong>Camera</strong> to request camera permission or <strong>Gallery</strong> to choose a photo.';
+            photoStatusMsg.innerHTML = 'Tap the camera icon to request permission or the gallery icon to choose a photo.';
         }
     });
 }
