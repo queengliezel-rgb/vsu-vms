@@ -7,6 +7,9 @@ $success = false;
 $new_visitor = null;
 $email_notice = '';
 
+// Detect if an admin is currently logged in
+$is_admin_session = isset($_SESSION['user_id']) && (($_SESSION['role'] ?? '') === 'admin');
+
 // Preserve submitted form values if validation fails
 $form_data = [
     'full_name'  => trim($_POST['full_name'] ?? ''),
@@ -108,7 +111,7 @@ function sendVisitorRegistrationEmail(string $toEmail, string $fullName, string 
         error_log("Resend API error (HTTP {$httpCode}) for {$toEmail}: {$response}");
         return [
             'sent' => false,
-            'message' => ''
+            'message' => 'Account created, but confirmation email could not be delivered to ' . $toEmail . '.'
         ];
     }
 
@@ -349,13 +352,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body>
 
 <div class="register-card">
-    <div class="brand-header">
-        VSU <span>VISITOR TRACK</span>
+    <div class="brand-header d-flex justify-content-between align-items-center">
+        <div>VSU <span>VISITOR TRACK</span></div>
+        <?php if ($is_admin_session): ?>
+            <span class="badge bg-success"><i class="fa-solid fa-user-shield me-1"></i> Admin Registration Mode</span>
+        <?php endif; ?>
     </div>
 
     <?php if (!$success): ?>
-        <h1 class="form-title">Create your visitor account</h1>
-        <p class="form-subtitle">Use your active email address and details to register and receive your pass confirmation. Required fields are marked with <span class="text-danger fw-bold">*</span>.</p>
+        <h1 class="form-title"><?= $is_admin_session ? 'Register a visitor' : 'Create your visitor account' ?></h1>
+        <p class="form-subtitle">
+            <?= $is_admin_session
+                ? 'Register a guest account and generate a QR pass on behalf of the visitor.'
+                : 'Use your active email address and details to register and receive your pass confirmation.' ?>
+            Required fields are marked with <span class="text-danger fw-bold">*</span>.
+        </p>
 
         <!-- Error message banner -->
         <?php if ($error): ?>
@@ -470,13 +481,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <button type="submit" class="btn btn-gold mb-3">
-                Create account
+                <?= $is_admin_session ? 'Register Visitor' : 'Create account' ?>
             </button>
         </form>
         
         <div class="text-center mt-3 pt-3 border-top">
-            <span class="text-muted small">Already have an account?</span> 
-            <a href="visitor_login.php" class="link-green small ms-1">Log in as a visitor</a>
+            <?php if ($is_admin_session): ?>
+                <span class="text-muted small">Done registering?</span>
+                <a href="index.php" class="link-green small ms-1"><i class="fa-solid fa-arrow-left me-1"></i>Back to Dashboard</a>
+            <?php else: ?>
+                <span class="text-muted small">Already have an account?</span>
+                <a href="visitor_login.php" class="link-green small ms-1">Log in as a visitor</a>
+            <?php endif; ?>
         </div>
 
     <?php else: ?>
@@ -516,10 +532,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <button type="button" onclick="window.print()" class="btn btn-outline-secondary w-100 w-sm-50">
                     <i class="fa-solid fa-print me-1"></i> Print Pass
                 </button>
-                <a href="visitor_login.php" class="btn btn-gold w-100 w-sm-50 text-decoration-none d-flex align-items-center justify-content-center">
-                    Log in now
-                </a>
+                <?php if ($is_admin_session): ?>
+                    <a href="index.php" class="btn btn-gold w-100 w-sm-50 text-decoration-none d-flex align-items-center justify-content-center">
+                        Back to Dashboard
+                    </a>
+                <?php else: ?>
+                    <a href="visitor_login.php" class="btn btn-gold w-100 w-sm-50 text-decoration-none d-flex align-items-center justify-content-center">
+                        Log in now
+                    </a>
+                <?php endif; ?>
             </div>
+
+            <?php if ($is_admin_session): ?>
+                <div class="mt-3">
+                    <a href="register.php" class="link-green small"><i class="fa-solid fa-user-plus me-1"></i> Register Another Visitor</a>
+                </div>
+            <?php endif; ?>
         </div>
 
         <script>
