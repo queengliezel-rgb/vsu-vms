@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once 'config.php';
+require_once 'audit_helper.php';
 
 $error = '';
 $success = false;
@@ -201,6 +202,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'email'       => $email,
                     'profile_pic' => $profile_pic
                 ];
+
+                // Record registration in audit logs
+                if ($is_admin_session) {
+                    logAuditEvent(
+                        $pdo,
+                        'ADMIN_REGISTER_VISITOR',
+                        "Registered visitor {$full_name} ({$visitor_id}) for {$office}."
+                    );
+                } else {
+                    logAuditEvent(
+                        $pdo,
+                        'VISITOR_SELF_REGISTER',
+                        "New visitor self-registered: {$full_name} ({$visitor_id}) for {$office}."
+                    );
+                }
 
                 // Send notification to the visitor's registered email account via Resend
                 $mail_result = sendVisitorRegistrationEmail($email, $full_name, $visitor_id, $office, $purpose);
