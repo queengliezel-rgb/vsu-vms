@@ -80,23 +80,9 @@ if (isset($_GET['delete_visitor_id'])) {
     exit;
 }
 
-// Handle visitor check-out action and record audit event
+// Admin is not allowed to check out visitors from the dashboard
 if (isset($_GET['logout_id'])) {
-    $log_id = intval($_GET['logout_id']);
-
-    $lookup_stmt = $pdo->prepare("SELECT visitor_id FROM visitor_logs WHERE id = ? AND status = 'Inside' LIMIT 1");
-    $lookup_stmt->execute([$log_id]);
-    $target_log = $lookup_stmt->fetch(PDO::FETCH_ASSOC);
-
-    $stmt = $pdo->prepare("UPDATE visitor_logs SET check_out = NOW(), status = 'Checked Out' WHERE id = ? AND status = 'Inside'");
-    $stmt->execute([$log_id]);
-
-    if ($stmt->rowCount() > 0) {
-        $logged_vid = $target_log['visitor_id'] ?? 'Unknown ID';
-        logAuditEvent($pdo, 'VISITOR_CHECK_OUT', "Checked out visitor ID {$logged_vid} (Log #{$log_id}).");
-        $_SESSION['flash_success'] = "Visitor {$logged_vid} checked out successfully.";
-    }
-
+    $_SESSION['flash_error'] = "Visitor check-out is not allowed for admin.";
     ob_end_clean();
     header("Location: index.php");
     exit;
@@ -400,11 +386,13 @@ $logs = $stmt->fetchAll();
                                     </button>
 
                                     <?php if ($log['status'] === 'Inside'): ?>
-                                        <a href="index.php?logout_id=<?= (int)$log['log_id'] ?>" 
-                                           class="btn btn-danger btn-sm" 
-                                           onclick="return confirm('Log out <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>?');">
-                                           Log Out
-                                        </a>
+                                        <button type="button"
+                                                class="btn btn-danger btn-sm disabled"
+                                                disabled
+                                                aria-disabled="true"
+                                                title="Admin cannot check out visitors">
+                                            Log Out
+                                        </button>
                                     <?php else: ?>
                                         <a href="index.php?delete_visitor_id=<?= urlencode($log['visitor_id']) ?>" 
                                            class="btn btn-outline-danger btn-sm" 
