@@ -167,9 +167,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($password !== $c_password) {
         $error = "Password and confirm password do not match!";
     }
-    // 6. Ensure a profile picture has been captured from camera or chosen from gallery
+    // 6. Ensure a profile picture has been captured from the live camera
     elseif ($profile_pic_base64 === '') {
-        $error = "Please select the Camera or Gallery icon to add your profile picture before submitting.";
+        $error = "Please select the Camera icon to capture a live profile picture before submitting.";
     } else {
         // Check if email is already registered
         $check_stmt = $pdo->prepare("SELECT id FROM visitors WHERE email = ? LIMIT 1");
@@ -340,8 +340,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         .pic-icon-btn {
-            width: 72px;
-            height: 72px;
+            width: 78px;
+            height: 78px;
             border-radius: 16px;
             display: inline-flex;
             flex-direction: column;
@@ -504,26 +504,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <div class="mb-4">
-                <label class="form-label fw-bold">Profile Picture <span class="text-danger">*</span></label>
+                <label class="form-label fw-bold">Live Profile Picture <span class="text-danger">*</span></label>
                 <div class="text-center border p-3 rounded bg-light">
-                    <!-- Camera & Gallery Icon Buttons -->
-                    <div class="d-flex justify-content-center gap-4 mb-2">
+                    <!-- Camera Capture Only -->
+                    <div class="d-flex justify-content-center mb-2">
                         <button type="button" id="cameraIconBtn" class="btn btn-outline-success pic-icon-btn" aria-label="Camera" title="Use Camera">
                             <i class="fa-solid fa-camera"></i>
                             <span>Camera</span>
                         </button>
-                        <button type="button" id="galleryIconBtn" class="btn btn-outline-primary pic-icon-btn" aria-label="Gallery" title="Choose from Gallery">
-                            <i class="fa-solid fa-images"></i>
-                            <span>Gallery</span>
-                        </button>
                     </div>
 
                     <div id="photoStatusMsg" class="small text-muted mb-2">
-                        Select <strong>Camera</strong> to request camera permission or <strong>Gallery</strong> to choose a photo.
+                        Select <strong>Camera</strong> to capture a live profile picture.
                     </div>
-
-                    <!-- Hidden Gallery File Picker -->
-                    <input type="file" id="galleryInput" accept="image/jpeg,image/png,image/webp" class="d-none">
 
                     <!-- Camera Preview & Capture Box (opens only after Camera icon & permission) -->
                     <div id="cameraPanel" class="d-none mt-2">
@@ -539,7 +532,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </div>
                     </div>
 
-                    <!-- Selected / Captured Photo Preview -->
+                    <!-- Captured Photo Preview -->
                     <div id="snapshot-preview" class="mt-2">
                         <img id="preview-img" src="" alt="Preview" class="rounded-circle border shadow-sm" style="width: 76px; height: 76px; object-fit: cover; display: none;" />
                     </div>
@@ -630,10 +623,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </div>
 
 <script>
-// Camera permission, gallery selection, and form validation logic
+// Live camera capture and form validation logic (gallery upload removed)
 const cameraIconBtn = document.getElementById('cameraIconBtn');
-const galleryIconBtn = document.getElementById('galleryIconBtn');
-const galleryInput = document.getElementById('galleryInput');
 const cameraPanel = document.getElementById('cameraPanel');
 const closeCameraBtn = document.getElementById('closeCameraBtn');
 const photoStatusMsg = document.getElementById('photoStatusMsg');
@@ -663,12 +654,12 @@ function stopCamera() {
     }
 }
 
-function applyProfilePhoto(dataUrl, label) {
+function applyCapturedPhoto(dataUrl) {
     base64Input.value = dataUrl;
     previewImg.src = dataUrl;
     previewImg.style.display = 'inline-block';
     if (photoStatusMsg) {
-        photoStatusMsg.innerHTML = '<span class="text-success fw-semibold"><i class="fa-solid fa-check me-1"></i>Photo selected from ' + label + '.</span>';
+        photoStatusMsg.innerHTML = '<span class="text-success fw-semibold"><i class="fa-solid fa-check me-1"></i>Live photo captured.</span>';
     }
 }
 
@@ -693,7 +684,7 @@ if (cameraIconBtn && video) {
         const grantedPrompt = confirm("Request permission to access your camera for the visitor profile photo?");
         if (!grantedPrompt) {
             if (photoStatusMsg) {
-                photoStatusMsg.innerHTML = '<span class="text-warning fw-semibold">Camera permission not granted. You can choose from Gallery instead.</span>';
+                photoStatusMsg.innerHTML = '<span class="text-warning fw-semibold">Camera permission not granted.</span>';
             }
             return;
         }
@@ -716,136 +707,68 @@ if (cameraIconBtn && video) {
         } catch (err) {
             cameraPanel.classList.add('d-none');
             if (photoStatusMsg) {
-                photoStatusMsg.innerHTML = '<span class="text-danger fw-semibold">Camera permission denied or unavailable. Try Gallery instead.</span>';
+                photoStatusMsg.innerHTML = '<span class="text-danger fw-semibold">Camera permission denied or unavailable.</span>';
             }
-            alert("Camera permission was denied or no camera was detected. You can use the Gallery icon instead.");
-        }
-    });
-}
-
-if (closeCameraBtn) {
-    closeCameraBtn.addEventListener('click', function() {
-        stopCamera();
-        if (photoStatusMsg && !base64Input.value) {
-            photoStatusMsg.innerHTML = 'Select <strong>Camera</strong> to request camera permission or <strong>Gallery</strong> to choose a photo.';
+            alert("Camera permission was denied or no camera is available.");
         }
     });
 }
 
 if (snapButton && video && canvas) {
     snapButton.addEventListener('click', function() {
-        if (!mediaStream) {
-            alert("Please click the Camera icon first.");
+        if (!video.videoWidth || !video.videoHeight) {
+            alert("Camera stream is not ready yet.");
             return;
         }
-        const context = canvas.getContext('2d');
-        context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataURL = canvas.toDataURL('image/png');
-        applyProfilePhoto(dataURL, 'Camera');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        applyCapturedPhoto(dataUrl);
         stopCamera();
-        alert("Photo captured successfully!");
     });
 }
 
-// Gallery icon opens image file selector
-if (galleryIconBtn && galleryInput) {
-    galleryIconBtn.addEventListener('click', function() {
-        galleryInput.click();
-    });
-
-    galleryInput.addEventListener('change', function() {
-        const file = this.files && this.files[0];
-        if (!file) return;
-
-        const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
-        if (!validTypes.includes(file.type)) {
-            alert("Please choose a JPG, PNG, or WEBP image file.");
-            this.value = '';
-            return;
-        }
-
-        if (file.size > 3 * 1024 * 1024) {
-            alert("Image must be 3MB or smaller.");
-            this.value = '';
-            return;
-        }
-
-        const reader = new FileReader();
-        reader.onload = function(event) {
-            if (event.target && typeof event.target.result === 'string') {
-                applyProfilePhoto(event.target.result, 'Gallery');
-                stopCamera();
-            }
-        };
-        reader.readAsDataURL(file);
-    });
+if (closeCameraBtn) {
+    closeCameraBtn.addEventListener('click', stopCamera);
 }
 
 if (registrationForm) {
-    // Block submission if required fields are empty, phone != 11 digits, or password isn't alphanumeric
     registrationForm.addEventListener('submit', function(e) {
-        let isValid = true;
-        let customAlertMessage = '';
+        let valid = true;
 
-        const requiredFields = registrationForm.querySelectorAll('[required]:not([type="hidden"])');
-        requiredFields.forEach(field => {
-            if (!field.value.trim()) {
+        registrationForm.querySelectorAll('[required]').forEach(function(field) {
+            if (field.id === 'profile_pic_base64') return;
+            if (!field.value || !field.checkValidity()) {
                 field.classList.add('is-invalid');
-                isValid = false;
+                valid = false;
             } else {
                 field.classList.remove('is-invalid');
             }
         });
 
-        if (!isValid) {
-            customAlertMessage = "Please fill in all required fields marked with an asterisk (*).";
-        }
-
-        // Validate 11-digit contact number
-        const phoneValue = contactInput ? contactInput.value.trim() : '';
-        const isPhoneValid = /^[0-9]{11}$/.test(phoneValue);
-        if (contactInput && phoneValue !== '' && !isPhoneValid) {
-            contactInput.classList.add('is-invalid');
-            isValid = false;
-            if (!customAlertMessage) {
-                customAlertMessage = "Contact number must be strictly 11 digits.";
-            }
-        }
-
-        // Validate alphanumeric password (min 8 chars, letters + numbers)
-        const passValue = passwordInput ? passwordInput.value : '';
-        const confirmValue = confirmPasswordInput ? confirmPasswordInput.value : '';
-        const isAlphanumeric = /^(?=.*[A-Za-z])(?=.*[0-9])[A-Za-z0-9]{8,}$/.test(passValue);
-
-        if (passwordInput && passValue !== '' && !isAlphanumeric) {
-            passwordInput.classList.add('is-invalid');
-            isValid = false;
-            if (!customAlertMessage) {
-                customAlertMessage = "Password must be at least 8 alphanumeric characters with both letters and numbers.";
-            }
-        }
-
-        if (confirmPasswordInput && confirmValue !== '' && passValue !== confirmValue) {
+        if (passwordInput && confirmPasswordInput && passwordInput.value !== confirmPasswordInput.value) {
             confirmPasswordInput.classList.add('is-invalid');
-            isValid = false;
-            if (!customAlertMessage) {
-                customAlertMessage = "Password and confirm password do not match!";
+            valid = false;
+        } else if (confirmPasswordInput) {
+            confirmPasswordInput.classList.remove('is-invalid');
+        }
+
+        if (!base64Input || !base64Input.value.trim()) {
+            valid = false;
+            if (photoStatusMsg) {
+                photoStatusMsg.innerHTML = '<span class="text-danger fw-semibold">Please capture a live photo using the Camera button first.</span>';
             }
         }
 
-        if (!isValid) {
+        if (!valid) {
             e.preventDefault();
-            alert(customAlertMessage || "Please check your inputs and try again.");
-            return;
-        }
-
-        // Require photo from Camera or Gallery before submitting
-        if (!base64Input.value) {
-            e.preventDefault();
-            alert("Please click the Camera or Gallery icon to add a profile picture before submitting.");
         }
     });
 }
+
+window.addEventListener('beforeunload', stopCamera);
 </script>
 </body>
 </html>
