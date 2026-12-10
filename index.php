@@ -97,50 +97,82 @@ if (isset($_GET['logout_id'])) {
     exit;
 }
 
-// Search and filter inputs
-$search = trim($_GET['search'] ?? '');
+// Search, filter & pagination inputs
+$search        = trim($_GET['search'] ?? '');
 $status_filter = trim($_GET['status_filter'] ?? '');
+$per_page      = (int)($_GET['per_page'] ?? 10);
+if (!in_array($per_page, [10, 15, 25, 50], true)) {
+    $per_page = 10;
+}
+$page = max(1, (int)($_GET['page'] ?? 1));
 
 $total_registered = (int)$pdo->query("SELECT COUNT(*) FROM visitors")->fetchColumn();
 $currently_inside = (int)$pdo->query("SELECT COUNT(*) FROM visitor_logs WHERE status = 'Inside'")->fetchColumn();
 
 // Build query with latest log per visitor to avoid duplicate rows & excessive memory usage
-$query = "SELECT v.visitor_id, v.full_name, v.contact_no, v.address, v.sex, v.email, v.profile_pic, 
-                 v.office_to_visit, v.purpose, COALESCE(v.is_restricted, 0) AS is_restricted, v.restriction_reason,
-                 l.id AS log_id, l.check_in, l.check_out, l.status 
-          FROM visitors v 
-          LEFT JOIN visitor_logs l ON l.id = (
-              SELECT l2.id
-              FROM visitor_logs l2
-              WHERE l2.visitor_id = v.visitor_id
-              ORDER BY l2.id DESC
-              LIMIT 1
-          )
-          WHERE 1=1";
+$baseFrom = "FROM visitors v 
+             LEFT JOIN visitor_logs l ON l.id = (
+                 SELECT l2.id
+                 FROM visitor_logs l2
+                 WHERE l2.visitor_id = v.visitor_id
+                 ORDER BY l2.id DESC
+                 LIMIT 1
+             )
+             WHERE 1=1";
 
 $params = [];
 
 if ($search !== '') {
-    $query .= " AND (v.full_name LIKE ? OR v.visitor_id LIKE ? OR v.office_to_visit LIKE ?)";
-    $params[] = "%$search%";
-    $params[] = "%$search%";
-    $params[] = "%$search%";
+    $baseFrom .= " AND (v.full_name LIKE ? OR v.visitor_id LIKE ? OR v.office_to_visit LIKE ?)";
+    $like      = "%$search%";
+    $params[]  = $like;
+    $params[]  = $like;
+    $params[]  = $like;
 }
 
 if ($status_filter === 'Inside') {
-    $query .= " AND l.status = 'Inside'";
+    $baseFrom .= " AND l.status = 'Inside'";
 } elseif ($status_filter === 'Checked Out') {
-    $query .= " AND l.status = 'Checked Out'";
+    $baseFrom .= " AND l.status = 'Checked Out'";
 } elseif ($status_filter === 'Registered Only') {
-    $query .= " AND l.status IS NULL AND COALESCE(v.is_restricted, 0) = 0";
+    $baseFrom .= " AND l.status IS NULL AND COALESCE(v.is_restricted, 0) = 0";
 } elseif ($status_filter === 'Restricted') {
-    $query .= " AND COALESCE(v.is_restricted, 0) = 1";
+    $baseFrom .= " AND COALESCE(v.is_restricted, 0) = 1";
 }
 
-$query .= " ORDER BY v.id DESC";
+$countStmt = $pdo->prepare("SELECT COUNT(*) {$baseFrom}");
+$countStmt->execute($params);
+$total_entries = (int)$countStmt->fetchColumn();
+$total_pages   = max(1, (int)ceil($total_entries / $per_page));
+if ($page > $total_pages) {
+    $page = $total_pages;
+}
+$offset = ($page - 1) * $per_page;
+
+$query = "SELECT v.visitor_id, v.full_name, v.contact_no, v.address, v.sex, v.email, v.profile_pic, 
+                 v.office_to_visit, v.purpose, COALESCE(v.is_restricted, 0) AS is_restricted, v.restriction_reason,
+                 l.id AS log_id, l.check_in, l.check_out, l.status 
+          {$baseFrom}
+          ORDER BY v.id DESC
+          LIMIT {$per_page} OFFSET {$offset}";
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
 $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+function buildDashboardUrl(array $overrides = []): string
+{
+    $base = [
+        'search'        => $_GET['search'] ?? '',
+        'status_filter' => $_GET['status_filter'] ?? '',
+        'per_page'      => $_GET['per_page'] ?? 10,
+        'page'          => $_GET['page'] ?? 1,
+    ];
+    foreach ($overrides as $k => $v) {
+        $base[$k] = $v;
+    }
+    $queryStr = http_build_query(array_filter($base, fn($v) => $v !== '' && $v !== null));
+    return 'index.php' . ($queryStr !== '' ? '?' . $queryStr : '');
+}
 
 // Clean SVG avatar fallback if photo is missing
 $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
@@ -216,6 +248,12 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             overflow: hidden;
         }
 
+        .section-divider {
+            border: 0;
+            border-top: 1px solid #e5e9e7;
+            margin: 0;
+        }
+
         .table thead th {
             background-color: #f8faf9;
             color: #4b5563;
@@ -229,11 +267,102 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 
         .table tbody td {
             padding: 0.8rem 0.75rem;
-            border-bottom: 1px solid #f0f2f1;
+            border-bottom: 1px solid #edf0ef;
+        }
+
+        .table tbody tr:last-child td {
+            border-bottom: none;
         }
 
         .row-restricted {
             background-color: #fff8f8 !important;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            line-height: 1.2;
+            white-space: nowrap;
+        }
+
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+
+        .pill-restricted {
+            background-color: #fdecea;
+            color: #b02a37;
+            border: 1px solid #f5c2c7;
+        }
+        .pill-restricted .status-dot {
+            background-color: #dc3545;
+        }
+
+        .pill-inside {
+            background-color: #e8f5ee;
+            color: #157347;
+            border: 1px solid #b7e1c8;
+        }
+        .pill-inside .status-dot {
+            background-color: #198754;
+        }
+
+        .pill-checked-out {
+            background-color: #f1f3f5;
+            color: #495057;
+            border: 1px solid #dee2e6;
+        }
+        .pill-checked-out .status-dot {
+            background-color: #6c757d;
+        }
+
+        .pill-registered {
+            background-color: #fff8e6;
+            color: #8a5a00;
+            border: 1px solid #ffe5a3;
+        }
+        .pill-registered .status-dot {
+            background-color: #e0a800;
+        }
+
+        .page-btn {
+            min-width: 30px;
+            height: 30px;
+            padding: 0 8px;
+            border-radius: 6px;
+            border: 1px solid #dee2e6;
+            background: #fff;
+            color: #374151;
+            font-size: 0.8rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+        }
+
+        .page-btn:hover:not(.disabled) {
+            background-color: #f3f6f4;
+            color: #0f5132;
+        }
+
+        .page-btn.active-page {
+            background-color: #0f5132;
+            border-color: #0f5132;
+            color: #fff;
+        }
+
+        .page-btn.disabled {
+            opacity: 0.45;
+            pointer-events: none;
         }
 
         .btn-ghost {
@@ -353,7 +482,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 
     <!-- VISITOR DIRECTORY TABLE -->
     <div class="main-card mb-4">
-        <div class="bg-white py-3 px-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 border-bottom">
+        <div class="bg-white py-3 px-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
             <h5 class="mb-0 fw-semibold text-dark fs-6">
                 Visitor Directory
             </h5>
@@ -361,6 +490,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             <!-- Minimalist Search, Auto-Filter & Print -->
             <div class="d-flex flex-wrap align-items-center gap-2 no-print">
                 <form method="GET" class="d-flex align-items-center gap-2 filter-form">
+                    <input type="hidden" name="per_page" value="<?= $per_page ?>">
                     <div class="input-group input-group-sm" style="width: 220px;">
                         <span class="input-group-text bg-white border-end-0 text-muted"><i class="fa-solid fa-magnifying-glass"></i></span>
                         <input type="text" name="search" class="form-control border-start-0" placeholder="Search name, ID, office..." value="<?= htmlspecialchars($search) ?>">
@@ -385,6 +515,8 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             </div>
         </div>
 
+        <hr class="section-divider">
+
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead>
@@ -402,7 +534,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
                 <tbody class="small">
                     <?php if (count($logs) > 0): ?>
                         <?php 
-                        $no = 1;
+                        $no = $offset + 1;
                         foreach ($logs as $log): 
                             $raw_pic = (string)($log['profile_pic'] ?? '');
                             $pic = $default_avatar;
@@ -436,13 +568,13 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
                             </td>
                             <td class="text-nowrap">
                                 <?php if ($is_restricted): ?>
-                                    <span class="badge rounded-pill bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">Restricted</span>
+                                    <span class="status-pill pill-restricted"><span class="status-dot"></span>Restricted</span>
                                 <?php elseif ($log['status'] === 'Inside'): ?>
-                                    <span class="badge rounded-pill bg-success bg-opacity-10 text-success border border-success border-opacity-25">Inside</span>
+                                    <span class="status-pill pill-inside"><span class="status-dot"></span>Inside</span>
                                 <?php elseif ($log['status'] === 'Checked Out'): ?>
-                                    <span class="badge rounded-pill bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25">Checked Out</span>
+                                    <span class="status-pill pill-checked-out"><span class="status-dot"></span>Checked Out</span>
                                 <?php else: ?>
-                                    <span class="badge rounded-pill bg-warning bg-opacity-10 text-dark border border-warning border-opacity-50">Registered Only</span>
+                                    <span class="status-pill pill-registered"><span class="status-dot"></span>Registered Only</span>
                                 <?php endif; ?>
                             </td>
                             <td class="no-print text-end text-nowrap">
@@ -491,6 +623,50 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
                     <?php endif; ?>
                 </tbody>
             </table>
+        </div>
+
+        <hr class="section-divider no-print">
+
+        <!-- PAGINATION FOOTER -->
+        <div class="px-4 py-3 bg-white d-flex flex-column flex-md-row justify-content-between align-items-center gap-3 small text-muted no-print">
+            <?php
+            $startEntry = $total_entries > 0 ? $offset + 1 : 0;
+            $endEntry   = min($total_entries, $offset + count($logs));
+            ?>
+            <div>
+                Showing <strong class="text-dark"><?= $startEntry ?>–<?= $endEntry ?></strong> of <strong class="text-dark"><?= $total_entries ?></strong> entries
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <form method="GET" action="index.php" class="d-flex align-items-center gap-2">
+                    <input type="hidden" name="search" value="<?= htmlspecialchars($search) ?>">
+                    <input type="hidden" name="status_filter" value="<?= htmlspecialchars($status_filter) ?>">
+                    <span>Rows per page</span>
+                    <select name="per_page" class="form-select form-select-sm" style="width: 72px;" onchange="this.form.submit()">
+                        <?php foreach ([10, 15, 25, 50] as $opt): ?>
+                            <option value="<?= $opt ?>" <?= $per_page === $opt ? 'selected' : '' ?>><?= $opt ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+
+                <div class="d-flex align-items-center gap-1">
+                    <a href="<?= htmlspecialchars(buildDashboardUrl(['page' => max(1, $page - 1)])) ?>" class="page-btn <?= $page <= 1 ? 'disabled' : '' ?>" aria-label="Previous page">
+                        <i class="fa-solid fa-chevron-left" style="font-size: 0.7rem;"></i>
+                    </a>
+                    <?php for ($p = 1; $p <= $total_pages; $p++): ?>
+                        <?php if ($p === 1 || $p === $total_pages || ($p >= $page - 1 && $p <= $page + 1)): ?>
+                            <a href="<?= htmlspecialchars(buildDashboardUrl(['page' => $p])) ?>" class="page-btn <?= $p === $page ? 'active-page' : '' ?>"><?= $p ?></a>
+                        <?php elseif ($p === 2 && $page > 3): ?>
+                            <span class="px-1">...</span>
+                        <?php elseif ($p === $total_pages - 1 && $page < $total_pages - 2): ?>
+                            <span class="px-1">...</span>
+                        <?php endif; ?>
+                    <?php endfor; ?>
+                    <a href="<?= htmlspecialchars(buildDashboardUrl(['page' => min($total_pages, $page + 1)])) ?>" class="page-btn <?= $page >= $total_pages ? 'disabled' : '' ?>" aria-label="Next page">
+                        <i class="fa-solid fa-chevron-right" style="font-size: 0.7rem;"></i>
+                    </a>
+                </div>
+            </div>
         </div>
     </div>
 </div>
