@@ -18,7 +18,7 @@ if (!isset($_SESSION['staff_login_attempts']) || !is_array($_SESSION['staff_logi
 $error = '';
 $username_val = '';
 $max_attempts = 5;
-$lockout_seconds = 120;
+$lockout_seconds = 60;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $submitted_csrf = $_POST['csrf_token'] ?? '';
