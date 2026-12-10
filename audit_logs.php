@@ -16,6 +16,89 @@ function tableExists(PDO $pdo, string $table): bool
     return (int)$stmt->fetchColumn() > 0;
 }
 
+function getBackupDir(): string
+{
+    $dir = __DIR__ . '/backups';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    return $dir;
+}
+
+function formatBytesReadable(int $bytes): string
+{
+    if ($bytes >= 1048576) {
+        return number_format($bytes / 1048576, 1) . ' MB';
+    }
+    if ($bytes >= 1024) {
+        return round($bytes / 1024) . ' KB';
+    }
+    return $bytes . ' B';
+}
+
+function recordAudit(PDO $pdo, string $action, string $details): void
+{
+    if (function_exists('logAuditAction')) {
+        logAuditAction(
+            $pdo,
+            (int)$_SESSION['user_id'],
+            $_SESSION['username'] ?? 'admin',
+            $_SESSION['role'] ?? 'admin',
+            $action,
+            $details
+        );
+    } elseif (function_exists('logAuditEvent')) {
+        logAuditEvent($pdo, $action, $details);
+    }
+}
+
+$backupDir = getBackupDir();
+$flash_msg = $_SESSION['backup_flash'] ?? '';
+$flash_err = $_SESSION['backup_err'] ?? '';
+unset($_SESSION['backup_flash'], $_SESSION['backup_err']);
+
+// 1. Create a new backup snapshot on the server
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['backup_action'] ?? '') === 'create_backup') {
+    $visitors = tableExists($pdo, 'visitors')
+        ? $pdo->query("SELECT id, visitor_id, full_name, contact_no, purpose, office_to_visit, address, sex, email, created_at FROM visitors ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC)
+        : [];
+
+    $logs = tableExists($pdo, 'visitor_logs')
+        ? $pdo->query("SELECT * FROM visitor_logs ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC)
+        : [];
+
+    $backupData = [
+        'exported_at'    => date('Y-m-d H:i:s'),
+        'exported_by'    => $_SESSION['username'] ?? 'admin',
+        'total_visitors' => count($visitors),
+        'total_logs'     => count($logs),
+        'visitors'       => $visitors,
+        'visitor_logs'   => $logs,
+    ];
+
+    $filename = 'vsu_vms_backup_' . date('Ymd_His') . '.bak';
+    $filepath = $backupDir . '/' . $filename;
+    $encoded  = json_encode($backupData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+    if ($encoded !== false && file_put_contents($filepath, $encoded) !== false) {
+        recordAudit(
+            $pdo,
+            'SECURITY_BACKUP_CREATED',
+            "Created security backup {$filename} (" . count($visitors) . " visitor(s), " . count($logs) . " gate log(s))."
+        );
+        $_SESSION['backup_flash'] = "Backup {$filename} created.";
+    } else {
+        $_SESSION['backup_err'] = "Unable to save backup file on the server.";
+    }
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header("Location: audit_logs.php?view=backups");
+    exit();
+}
+
+// 2. Direct backup download (supports both ?action=download_backup and ?download_file=...)
 if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
     $visitors = tableExists($pdo, 'visitors')
         ? $pdo->query("SELECT id, visitor_id, full_name, contact_no, purpose, office_to_visit, address, sex, email, created_at FROM visitors ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC)
@@ -34,22 +117,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
         'visitor_logs'   => $logs,
     ];
 
-    if (function_exists('logAuditAction')) {
-        logAuditAction(
-            $pdo,
-            (int)$_SESSION['user_id'],
-            $_SESSION['username'] ?? 'admin',
-            $_SESSION['role'] ?? 'admin',
-            'SECURITY_BACKUP_EXPORT',
-            "Downloaded security backup containing " . count($visitors) . " visitor(s) and " . count($logs) . " gate log(s)."
-        );
-    } elseif (function_exists('logAuditEvent')) {
-        logAuditEvent(
-            $pdo,
-            'SECURITY_BACKUP_EXPORT',
-            "Downloaded security backup containing " . count($visitors) . " visitor(s) and " . count($logs) . " gate log(s)."
-        );
-    }
+    recordAudit(
+        $pdo,
+        'SECURITY_BACKUP_EXPORT',
+        "Downloaded security backup containing " . count($visitors) . " visitor(s) and " . count($logs) . " gate log(s)."
+    );
 
     $payload = json_encode($backupData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
     $filename = 'vsu_vms_security_backup_' . date('Ymd_His') . '.bak';
@@ -66,6 +138,82 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
     header('Expires: 0');
 
     echo $payload;
+    exit();
+}
+
+if (isset($_GET['download_file'])) {
+    $safeName = basename((string)$_GET['download_file']);
+    $fullPath = $backupDir . '/' . $safeName;
+
+    if ($safeName !== '' && is_file($fullPath)) {
+        recordAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded security backup {$safeName}.");
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Description: File Transfer');
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . $safeName . '"');
+        header('Content-Length: ' . filesize($fullPath));
+        header('Pragma: no-cache');
+        header('Expires: 0');
+        readfile($fullPath);
+        exit();
+    }
+}
+
+// 3. Delete a stored backup file
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['backup_action'] ?? '') === 'delete_backup') {
+    $safeName = basename((string)($_POST['filename'] ?? ''));
+    $fullPath = $backupDir . '/' . $safeName;
+
+    if ($safeName !== '' && is_file($fullPath) && @unlink($fullPath)) {
+        recordAudit($pdo, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
+        $_SESSION['backup_flash'] = "Removed {$safeName}.";
+    } else {
+        $_SESSION['backup_err'] = "Could not remove the selected backup file.";
+    }
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header("Location: audit_logs.php?view=backups");
+    exit();
+}
+
+// 4. Upload a backup file from computer (up to 8 MB)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['backup_action'] ?? '') === 'upload_backup') {
+    $file = $_FILES['backup_file'] ?? null;
+    $maxBytes = 8 * 1024 * 1024;
+
+    if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        $_SESSION['backup_err'] = "Please choose a valid backup file to upload.";
+    } elseif ((int)($file['size'] ?? 0) > $maxBytes) {
+        $_SESSION['backup_err'] = "Backup file must not exceed 8 MB.";
+    } else {
+        $origName = basename((string)($file['name'] ?? ''));
+        $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+        $allowedExt = ['bak', 'sql', 'zip'];
+
+        if (!in_array($ext, $allowedExt, true)) {
+            $_SESSION['backup_err'] = "Unsupported file type. Allowed formats: .bak, .sql, .zip";
+        } else {
+            $storedName = 'uploaded_' . date('Ymd_His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
+            $destPath = $backupDir . '/' . $storedName;
+
+            if (move_uploaded_file((string)$file['tmp_name'], $destPath)) {
+                recordAudit($pdo, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
+                $_SESSION['backup_flash'] = "Uploaded {$storedName}.";
+            } else {
+                $_SESSION['backup_err'] = "Failed to save uploaded backup file.";
+            }
+        }
+    }
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header("Location: audit_logs.php?view=backups");
     exit();
 }
 
@@ -132,13 +280,47 @@ if (tableExists($pdo, 'audit_logs')) {
     $audit_logs = $dataStmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
-$visitor_count = tableExists($pdo, 'visitors')
-    ? (int)$pdo->query("SELECT COUNT(*) FROM visitors")->fetchColumn()
-    : 0;
+$saved_backups = [];
+$last_backup_label = 'None yet';
 
-$log_count = tableExists($pdo, 'visitor_logs')
-    ? (int)$pdo->query("SELECT COUNT(*) FROM visitor_logs")->fetchColumn()
-    : 0;
+if (is_dir($backupDir)) {
+    $files = scandir($backupDir) ?: [];
+    foreach ($files as $f) {
+        if ($f === '.' || $f === '..') continue;
+        $full = $backupDir . '/' . $f;
+        if (!is_file($full)) continue;
+        $mtime = (int)filemtime($full);
+        $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
+        $subLabel = str_starts_with($f, 'uploaded_')
+            ? 'Uploaded archive'
+            : ($ext === 'sql' ? 'Database snapshot' : 'Visitor & gate records');
+
+        $saved_backups[] = [
+            'name'      => $f,
+            'sub_label' => $subLabel,
+            'mtime'     => $mtime,
+            'created'   => date('M j, Y g:i A', $mtime),
+            'size'      => formatBytesReadable((int)filesize($full)),
+        ];
+    }
+    usort($saved_backups, fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+    if (!empty($saved_backups)) {
+        $last_backup_label = date('M j, g:i A', $saved_backups[0]['mtime']);
+    }
+}
+
+$backup_rows_per_page = (int)($_GET['b_per_page'] ?? 10);
+if (!in_array($backup_rows_per_page, [10, 20, 50], true)) {
+    $backup_rows_per_page = 10;
+}
+$total_backups = count($saved_backups);
+$b_page = max(1, (int)($_GET['b_page'] ?? 1));
+$b_total_pages = max(1, (int)ceil($total_backups / $backup_rows_per_page));
+if ($b_page > $b_total_pages) {
+    $b_page = $b_total_pages;
+}
+$b_offset = ($b_page - 1) * $backup_rows_per_page;
+$paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
 
 function formatAuditActionLabel(string $rawAction): string
 {
@@ -288,6 +470,25 @@ function buildAuditUrl(array $overrides = []): string
         .page-btn.disabled {
             opacity: 0.45;
             pointer-events: none;
+        }
+        .backup-banner {
+            background: linear-gradient(120deg, #0f5132 0%, #196944 100%);
+            color: #fff;
+            border-radius: 14px;
+            padding: 22px 26px;
+        }
+        .backup-stat {
+            background: #ffffff;
+            border: 1px solid #e5e9e7;
+            border-top: 3px solid #198754;
+            border-radius: 12px;
+            padding: 16px 20px;
+        }
+        .upload-dropzone {
+            border: 1px solid #d5ddd8;
+            border-radius: 10px;
+            padding: 14px 16px;
+            background-color: #fafcfb;
         }
     </style>
 </head>
@@ -476,35 +677,131 @@ function buildAuditUrl(array $overrides = []): string
         </div>
     <?php else: ?>
         <!-- SECURITY BACKUPS SECTION -->
-        <div class="card-audit p-4">
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
-                <div>
-                    <h4 class="fw-bold text-success mb-1">
-                        <i class="fa-solid fa-database me-2"></i>Security Backups
-                    </h4>
-                    <p class="text-muted small mb-0">
-                        Export a point-in-time backup package of registered visitors and gate logs.
-                    </p>
-                </div>
-                <a href="audit_logs.php?view=backups&action=download_backup" class="btn btn-success fw-semibold px-3 py-2">
+        <?php if ($flash_msg !== ''): ?>
+            <div class="alert alert-success py-2 px-3 small rounded-3 border-0 shadow-sm mb-3">
+                <i class="fa-solid fa-circle-check me-1"></i> <?= htmlspecialchars($flash_msg) ?>
+            </div>
+        <?php endif; ?>
+        <?php if ($flash_err !== ''): ?>
+            <div class="alert alert-danger py-2 px-3 small rounded-3 border-0 shadow-sm mb-3">
+                <i class="fa-solid fa-triangle-exclamation me-1"></i> <?= htmlspecialchars($flash_err) ?>
+            </div>
+        <?php endif; ?>
+
+        <div class="backup-banner d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-3 shadow-sm">
+            <div>
+                <h4 class="fw-bold mb-1">Security Backups</h4>
+                <p class="mb-0 small opacity-75">
+                    Save a snapshot of visitor records and gate logs so you can keep an offline copy anytime.
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <form method="POST" action="audit_logs.php?view=backups" class="m-0">
+                    <input type="hidden" name="backup_action" value="create_backup">
+                    <button type="submit" class="btn btn-success fw-semibold px-3 py-2 rounded-3 border border-light border-opacity-25">
+                        <i class="fa-solid fa-database me-2"></i>Back up now
+                    </button>
+                </form>
+                <a href="audit_logs.php?view=backups&action=download_backup" class="btn btn-light fw-semibold px-3 py-2 rounded-3 text-dark">
                     <i class="fa-solid fa-download me-2"></i>Download Backup
                 </a>
             </div>
+        </div>
 
-            <div class="row g-3 small">
-                <div class="col-md-6">
-                    <div class="p-3 rounded-3 bg-light border">
-                        <div class="text-muted">Registered Visitors</div>
-                        <div class="fs-5 fw-bold text-dark"><?= $visitor_count ?></div>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <div class="p-3 rounded-3 bg-light border">
-                        <div class="text-muted">Gate Logs</div>
-                        <div class="fs-5 fw-bold text-dark"><?= $log_count ?></div>
-                    </div>
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <div class="backup-stat">
+                    <div class="text-muted small mb-1">Last backup</div>
+                    <div class="fs-4 fw-bold text-dark"><?= htmlspecialchars($last_backup_label) ?></div>
                 </div>
             </div>
+            <div class="col-md-6">
+                <div class="backup-stat">
+                    <div class="text-muted small mb-1">Files stored</div>
+                    <div class="fs-4 fw-bold text-dark"><?= $total_backups ?></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card-audit mb-4">
+            <div class="px-4 py-3 bg-white border-bottom">
+                <h6 class="mb-0 fw-bold text-dark">Saved backups</h6>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table audit-table mb-0">
+                    <thead>
+                        <tr>
+                            <th>File</th>
+                            <th>Created</th>
+                            <th>Size</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if (empty($paged_backups)): ?>
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-4">No saved backups yet. Click <strong>Back up now</strong> above to create one.</td>
+                            </tr>
+                        <?php else: ?>
+                            <?php foreach ($paged_backups as $b): ?>
+                                <tr>
+                                    <td>
+                                        <div class="fw-bold text-dark" style="font-size: 0.85rem;"><?= htmlspecialchars($b['name']) ?></div>
+                                        <div class="text-muted" style="font-size: 0.76rem;"><?= htmlspecialchars($b['sub_label']) ?></div>
+                                    </td>
+                                    <td class="text-nowrap text-muted small"><?= htmlspecialchars($b['created']) ?></td>
+                                    <td class="text-nowrap text-muted small"><?= htmlspecialchars($b['size']) ?></td>
+                                    <td class="text-nowrap text-end">
+                                        <a href="audit_logs.php?download_file=<?= urlencode($b['name']) ?>" class="btn btn-outline-secondary btn-sm rounded-2 me-1">
+                                            <i class="fa-solid fa-download me-1"></i>Download
+                                        </a>
+                                        <form method="POST" action="audit_logs.php?view=backups" class="d-inline" onsubmit="return confirm('Delete backup <?= htmlspecialchars($b['name'], ENT_QUOTES) ?>?');">
+                                            <input type="hidden" name="backup_action" value="delete_backup">
+                                            <input type="hidden" name="filename" value="<?= htmlspecialchars($b['name']) ?>">
+                                            <button type="submit" class="btn btn-outline-danger btn-sm rounded-2">
+                                                <i class="fa-regular fa-trash-can me-1"></i>Delete
+                                            </button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-4 py-3 bg-white border-top d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 small text-muted">
+                <?php
+                $bStart = $total_backups > 0 ? $b_offset + 1 : 0;
+                $bEnd   = min($total_backups, $b_offset + count($paged_backups));
+                ?>
+                <div>Showing <strong class="text-dark"><?= $bStart ?>–<?= $bEnd ?></strong> of <strong class="text-dark"><?= $total_backups ?></strong> backups</div>
+                <form method="GET" action="audit_logs.php" class="d-flex align-items-center gap-2">
+                    <input type="hidden" name="view" value="backups">
+                    <span>Rows per page</span>
+                    <select name="b_per_page" class="form-select form-select-sm" style="width: 72px;" onchange="this.form.submit()">
+                        <?php foreach ([10, 20, 50] as $bOpt): ?>
+                            <option value="<?= $bOpt ?>" <?= $backup_rows_per_page === $bOpt ? 'selected' : '' ?>><?= $bOpt ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+            </div>
+        </div>
+
+        <div class="card-audit p-4">
+            <h6 class="fw-bold text-dark mb-3">Upload a backup from your computer</h6>
+            <form method="POST" action="audit_logs.php?view=backups" enctype="multipart/form-data">
+                <input type="hidden" name="backup_action" value="upload_backup">
+                <label class="form-label small fw-semibold text-muted">Backup file (.bak, .sql, .zip)</label>
+                <div class="upload-dropzone mb-2">
+                    <input type="file" name="backup_file" accept=".bak,.sql,.zip" class="form-control form-control-sm bg-white" required>
+                </div>
+                <div class="form-text small text-muted mb-3">Up to 8 MB. Uploaded files will appear in the saved backups list above.</div>
+                <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold px-3 rounded-2">
+                    <i class="fa-solid fa-upload me-1"></i>Upload backup
+                </button>
+            </form>
         </div>
     <?php endif; ?>
 </div>
