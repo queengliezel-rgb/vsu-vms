@@ -101,15 +101,22 @@ if (isset($_GET['logout_id'])) {
 $search = trim($_GET['search'] ?? '');
 $status_filter = trim($_GET['status_filter'] ?? '');
 
-$total_registered = $pdo->query("SELECT COUNT(*) FROM visitors")->fetchColumn();
-$currently_inside = $pdo->query("SELECT COUNT(*) FROM visitor_logs WHERE status = 'Inside'")->fetchColumn();
+$total_registered = (int)$pdo->query("SELECT COUNT(*) FROM visitors")->fetchColumn();
+$currently_inside = (int)$pdo->query("SELECT COUNT(*) FROM visitor_logs WHERE status = 'Inside'")->fetchColumn();
 
-// Build query with search and filters
+// Build query with latest log per visitor to avoid duplicate rows & excessive memory usage
 $query = "SELECT v.visitor_id, v.full_name, v.contact_no, v.address, v.sex, v.email, v.profile_pic, 
                  v.office_to_visit, v.purpose, COALESCE(v.is_restricted, 0) AS is_restricted, v.restriction_reason,
                  l.id AS log_id, l.check_in, l.check_out, l.status 
           FROM visitors v 
-          LEFT JOIN visitor_logs l ON v.visitor_id = l.visitor_id WHERE 1=1";
+          LEFT JOIN visitor_logs l ON l.id = (
+              SELECT l2.id
+              FROM visitor_logs l2
+              WHERE l2.visitor_id = v.visitor_id
+              ORDER BY l2.id DESC
+              LIMIT 1
+          )
+          WHERE 1=1";
 
 $params = [];
 
@@ -133,7 +140,7 @@ if ($status_filter === 'Inside') {
 $query .= " ORDER BY v.id DESC";
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
-$logs = $stmt->fetchAll();
+$logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -275,7 +282,7 @@ $logs = $stmt->fetchAll();
             <div class="card bg-primary text-white p-3 shadow-sm border-0 rounded-4">
                 <div class="d-flex justify-content-between align-items-center">
                     <div>
-                        <h3 class="fw-bold mb-0"><?= (int)$total_registered ?></h3>
+                        <h3 class="fw-bold mb-0"><?= $total_registered ?></h3>
                         <p class="mb-0 small opacity-75">Total Registered Visitors</p>
                     </div>
                     <i class="fa-solid fa-users fa-2x opacity-50"></i>
@@ -286,7 +293,7 @@ $logs = $stmt->fetchAll();
             <div class="card bg-success text-white p-3 shadow-sm border-0 rounded-4">
                 <div class="d-flex justify-content-between align-items-center">
                     <div>
-                        <h3 class="fw-bold mb-0"><?= (int)$currently_inside ?></h3>
+                        <h3 class="fw-bold mb-0"><?= $currently_inside ?></h3>
                         <p class="mb-0 small opacity-75">Visitors Currently Inside Campus</p>
                     </div>
                     <i class="fa-solid fa-building-user fa-2x opacity-50"></i>
@@ -346,21 +353,22 @@ $logs = $stmt->fetchAll();
                             <?php 
                             $no = 1;
                             foreach ($logs as $log): 
-                                $raw_pic = $log['profile_pic'] ?? '';
-                                $is_base64 = (strpos($raw_pic, 'data:image/') === 0);
+                                $raw_pic = (string)($log['profile_pic'] ?? '');
+                                $pic = "uploads/default.png";
 
-                                if ($is_base64) {
-                                    $pic = $raw_pic;
-                                } elseif (!empty($raw_pic)) {
+                                if (strpos($raw_pic, 'data:image/') === 0) {
+                                    // Guard against oversized base64 strings exhausting PHP memory
+                                    if (strlen($raw_pic) <= 1500000) {
+                                        $pic = $raw_pic;
+                                    }
+                                } elseif ($raw_pic !== '') {
                                     $pic_path = (strpos($raw_pic, 'uploads/') === 0) ? $raw_pic : "uploads/" . $raw_pic;
-                                    $pic = file_exists($pic_path) ? $pic_path : "uploads/default.png";
-                                } else {
-                                    $pic = "uploads/default.png";
+                                    if (file_exists($pic_path)) {
+                                        $pic = $pic_path;
+                                    }
                                 }
 
                                 $is_restricted = ((int)($log['is_restricted'] ?? 0) === 1);
-                                $safe_vid = preg_replace('/[^a-zA-Z0-9_-]/', '', $log['visitor_id']);
-                                $modal_id = 'profileModal' . $safe_vid;
                             ?>
                             <tr class="<?= $is_restricted ? 'row-restricted' : '' ?>">
                                 <td class="fw-bold"><?= $no++ ?></td>
@@ -389,8 +397,23 @@ $logs = $stmt->fetchAll();
                                     <?php endif; ?>
                                 </td>
                                 <td class="no-print text-center text-nowrap">
-                                    <!-- View Profile Button -->
-                                    <button type="button" class="btn btn-info btn-sm text-white me-1" data-bs-toggle="modal" data-bs-target="#<?= $modal_id ?>" title="View Profile">
+                                    <!-- View Profile Button (shared modal) -->
+                                    <button type="button"
+                                            class="btn btn-info btn-sm text-white me-1 btn-view-profile"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#viewProfileModal"
+                                            data-pic="<?= htmlspecialchars($pic, ENT_QUOTES) ?>"
+                                            data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
+                                            data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
+                                            data-restricted="<?= $is_restricted ? '1' : '0' ?>"
+                                            data-reason="<?= htmlspecialchars($log['restriction_reason'] ?? 'Flagged by Administrator', ENT_QUOTES) ?>"
+                                            data-contact="<?= htmlspecialchars($log['contact_no'] ?? 'N/A', ENT_QUOTES) ?>"
+                                            data-email="<?= htmlspecialchars($log['email'] ?? 'N/A', ENT_QUOTES) ?>"
+                                            data-sex="<?= htmlspecialchars($log['sex'] ?? 'N/A', ENT_QUOTES) ?>"
+                                            data-address="<?= htmlspecialchars($log['address'] ?? 'N/A', ENT_QUOTES) ?>"
+                                            data-office="<?= htmlspecialchars($log['office_to_visit'], ENT_QUOTES) ?>"
+                                            data-purpose="<?= htmlspecialchars($log['purpose'], ENT_QUOTES) ?>"
+                                            title="View Profile">
                                         <i class="fa-solid fa-eye"></i>
                                     </button>
 
@@ -416,44 +439,6 @@ $logs = $stmt->fetchAll();
                                     <?php endif; ?>
                                 </td>
                             </tr>
-
-                            <!-- Modal for Visitor Profile Details -->
-                            <div class="modal fade" id="<?= $modal_id ?>" tabindex="-1" aria-hidden="true">
-                              <div class="modal-dialog modal-dialog-centered">
-                                <div class="modal-content">
-                                  <div class="modal-header <?= $is_restricted ? 'bg-danger' : 'bg-success' ?> text-white">
-                                    <h5 class="modal-title"><i class="fa-solid fa-id-card me-2"></i>Visitor Profile Details</h5>
-                                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                                  </div>
-                                  <div class="modal-body text-center p-4">
-                                      <img src="<?= htmlspecialchars($pic) ?>" class="rounded-circle border mb-3 shadow-sm" width="110" height="110" style="object-fit: cover;">
-                                      <h4 class="fw-bold mb-1"><?= htmlspecialchars($log['full_name']) ?></h4>
-                                      <p class="text-muted font-monospace small mb-2"><?= htmlspecialchars($log['visitor_id']) ?></p>
-
-                                      <?php if ($is_restricted): ?>
-                                          <div class="alert alert-danger py-2 px-3 small text-start mb-3">
-                                              <strong><i class="fa-solid fa-ban me-1"></i>Campus Entry Restricted:</strong>
-                                              <?= htmlspecialchars($log['restriction_reason'] ?? 'Flagged by Administrator') ?>
-                                          </div>
-                                      <?php endif; ?>
-                                      
-                                      <ul class="list-group list-group-flush text-start small">
-                                          <li class="list-group-item"><strong>Contact Number:</strong> <?= htmlspecialchars($log['contact_no'] ?? 'N/A') ?></li>
-                                          <li class="list-group-item"><strong>Email Address:</strong> <?= htmlspecialchars($log['email'] ?? 'N/A') ?></li>
-                                          <li class="list-group-item"><strong>Sex:</strong> <?= htmlspecialchars($log['sex'] ?? 'N/A') ?></li>
-                                          <li class="list-group-item"><strong>Address:</strong> <?= htmlspecialchars($log['address'] ?? 'N/A') ?></li>
-                                          <li class="list-group-item"><strong>Office to Visit:</strong> <?= htmlspecialchars($log['office_to_visit']) ?></li>
-                                          <li class="list-group-item"><strong>Purpose:</strong> <?= htmlspecialchars($log['purpose']) ?></li>
-                                      </ul>
-                                  </div>
-                                  <div class="modal-footer">
-                                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                            <!-- End Modal -->
-
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr><td colspan="9" class="text-center p-4 text-muted">No visitor records found.</td></tr>
@@ -463,6 +448,40 @@ $logs = $stmt->fetchAll();
             </div>
         </div>
     </div>
+</div>
+
+<!-- SHARED VISITOR PROFILE MODAL -->
+<div class="modal fade" id="viewProfileModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-success text-white" id="profileModalHeader">
+        <h5 class="modal-title"><i class="fa-solid fa-id-card me-2"></i>Visitor Profile Details</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body text-center p-4">
+          <img src="uploads/default.png" id="profileModalPic" class="rounded-circle border mb-3 shadow-sm" width="110" height="110" style="object-fit: cover;">
+          <h4 class="fw-bold mb-1" id="profileModalName"></h4>
+          <p class="text-muted font-monospace small mb-2" id="profileModalId"></p>
+
+          <div class="alert alert-danger py-2 px-3 small text-start mb-3 d-none" id="profileModalRestrictedAlert">
+              <strong><i class="fa-solid fa-ban me-1"></i>Campus Entry Restricted:</strong>
+              <span id="profileModalReason"></span>
+          </div>
+
+          <ul class="list-group list-group-flush text-start small">
+              <li class="list-group-item"><strong>Contact Number:</strong> <span id="profileModalContact"></span></li>
+              <li class="list-group-item"><strong>Email Address:</strong> <span id="profileModalEmail"></span></li>
+              <li class="list-group-item"><strong>Sex:</strong> <span id="profileModalSex"></span></li>
+              <li class="list-group-item"><strong>Address:</strong> <span id="profileModalAddress"></span></li>
+              <li class="list-group-item"><strong>Office to Visit:</strong> <span id="profileModalOffice"></span></li>
+              <li class="list-group-item"><strong>Purpose:</strong> <span id="profileModalPurpose"></span></li>
+          </ul>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- RESTRICT VISITOR MODAL -->
@@ -536,6 +555,33 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('restrictVisitorNameDisplay').value = name;
             if (presetSelect) presetSelect.value = '';
             if (reasonInput) reasonInput.value = '';
+        });
+    });
+
+    document.querySelectorAll('.btn-view-profile').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const isRestricted = this.getAttribute('data-restricted') === '1';
+            const header = document.getElementById('profileModalHeader');
+            const alertBox = document.getElementById('profileModalRestrictedAlert');
+
+            if (header) {
+                header.classList.toggle('bg-danger', isRestricted);
+                header.classList.toggle('bg-success', !isRestricted);
+            }
+            if (alertBox) {
+                alertBox.classList.toggle('d-none', !isRestricted);
+            }
+
+            document.getElementById('profileModalPic').src = this.getAttribute('data-pic') || 'uploads/default.png';
+            document.getElementById('profileModalName').textContent = this.getAttribute('data-name') || '';
+            document.getElementById('profileModalId').textContent = this.getAttribute('data-id') || '';
+            document.getElementById('profileModalReason').textContent = this.getAttribute('data-reason') || '';
+            document.getElementById('profileModalContact').textContent = this.getAttribute('data-contact') || 'N/A';
+            document.getElementById('profileModalEmail').textContent = this.getAttribute('data-email') || 'N/A';
+            document.getElementById('profileModalSex').textContent = this.getAttribute('data-sex') || 'N/A';
+            document.getElementById('profileModalAddress').textContent = this.getAttribute('data-address') || 'N/A';
+            document.getElementById('profileModalOffice').textContent = this.getAttribute('data-office') || '';
+            document.getElementById('profileModalPurpose').textContent = this.getAttribute('data-purpose') || '';
         });
     });
 });
