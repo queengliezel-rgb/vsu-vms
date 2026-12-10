@@ -141,25 +141,35 @@ $query .= " ORDER BY v.id DESC";
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
 $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+// Clean SVG avatar fallback if photo is missing
+$default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80">' .
+    '<rect width="80" height="80" rx="40" fill="#e9f2ed"/>' .
+    '<circle cx="40" cy="30" r="14" fill="#6c8b7b"/>' .
+    '<path d="M16 70c2-14 14-20 24-20s22 6 24 20" fill="#6c8b7b"/>' .
+    '</svg>'
+);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VSU Visitor Management System - Dashboard</title>
+    <title>VSU Visitor System - Admin</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {
             --vsu-green: #0f5132;
-            --vsu-gold: #ffc107;
-            --bg-color: #f3f6f4;
+            --vsu-soft: #eef5f1;
+            --bg-color: #f6f8f7;
         }
 
         body {
             background-color: var(--bg-color);
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            color: #1f2937;
             margin: 0;
         }
 
@@ -167,94 +177,129 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
             background-color: var(--vsu-green);
         }
 
-        .navbar-vsu .nav-btn-compact {
-            padding: 4px 9px;
-            font-size: 0.76rem;
-            line-height: 1.2;
-            border-radius: 6px;
-            white-space: nowrap;
+        .navbar-vsu .nav-link {
+            color: rgba(255, 255, 255, 0.85);
+            font-weight: 500;
+            padding: 0.45rem 0.75rem;
+            border-radius: 8px;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+
+        .navbar-vsu .nav-link:hover {
+            color: #fff;
+            background-color: rgba(255, 255, 255, 0.1);
+        }
+
+        .stat-card {
+            background: #ffffff;
+            border: 1px solid #e5e9e7;
+            border-radius: 14px;
+            padding: 1.15rem 1.35rem;
+            box-shadow: 0 2px 8px rgba(15, 81, 50, 0.04);
+        }
+
+        .stat-icon {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 4px;
+            font-size: 1.1rem;
         }
 
-        .navbar-vsu .nav-btn-compact i {
-            font-size: 0.75rem;
+        .main-card {
+            background: #ffffff;
+            border: 1px solid #e5e9e7;
+            border-radius: 16px;
+            box-shadow: 0 4px 16px rgba(15, 81, 50, 0.04);
+            overflow: hidden;
         }
 
-        .navbar-vsu .admin-label-single {
-            font-size: 0.8rem;
+        .table thead th {
+            background-color: #f8faf9;
+            color: #4b5563;
             font-weight: 600;
-            color: #fff;
-            white-space: nowrap;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            border-bottom: 1px solid #e5e9e7;
+            padding: 0.85rem 0.75rem;
+        }
+
+        .table tbody td {
+            padding: 0.8rem 0.75rem;
+            border-bottom: 1px solid #f0f2f1;
         }
 
         .row-restricted {
-            background-color: #fff5f5 !important;
+            background-color: #fff8f8 !important;
+        }
+
+        .btn-ghost {
+            background: transparent;
+            border: 1px solid #dee2e6;
+            color: #495057;
+        }
+
+        .btn-ghost:hover {
+            background: #f1f3f5;
+            color: #212529;
         }
 
         @media (max-width: 575.98px) {
             .filter-form {
                 width: 100%;
-                flex-wrap: wrap;
             }
-            .filter-form .filter-select {
-                width: 100% !important;
-            }
-            .header-actions {
-                width: 100%;
-                display: flex;
-                flex-wrap: wrap;
-                gap: 8px;
-            }
-            .header-actions .btn {
+            .filter-form input,
+            .filter-form select {
                 flex: 1 1 auto;
+                width: auto !important;
             }
         }
 
         @media print {
             .no-print { display: none !important; }
             body { background-color: #fff !important; }
-            .card { border: none !important; box-shadow: none !important; }
+            .main-card { border: none !important; box-shadow: none !important; }
         }
     </style>
 </head>
 <body>
 
-<!-- NAVIGATION BAR -->
-<nav class="navbar navbar-expand-lg navbar-dark navbar-vsu shadow-sm mb-3 mb-lg-4 no-print">
+<!-- MINIMALIST TOP NAVIGATION -->
+<nav class="navbar navbar-expand-lg navbar-dark navbar-vsu shadow-sm mb-4 no-print">
   <div class="container">
     <a class="navbar-brand fw-bold fs-6" href="index.php">
-        <i class="fa-solid fa-university text-warning me-2"></i>Visayas State University - Visitor System
+        <i class="fa-solid fa-university text-warning me-2"></i>VSU Visitor System
     </a>
     <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#adminNavbar" aria-controls="adminNavbar" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
     </button>
     <div class="collapse navbar-collapse" id="adminNavbar">
-        <div class="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center ms-lg-auto gap-1 gap-lg-2 mt-3 mt-lg-0">
-            <span class="admin-label-single text-center text-lg-start me-lg-1">
-                <i class="fa-solid fa-user-shield text-warning me-1"></i>Admin
-            </span>
-            <a href="admin_gate_logs.php" class="btn btn-outline-light nav-btn-compact">
-                <i class="fa-solid fa-clock-rotate-left"></i><span>Gate Logs</span>
-            </a>
-            <a href="manage_guards.php" class="btn btn-outline-light nav-btn-compact">
-                <i class="fa-solid fa-user-lock"></i><span>Manage Guards</span>
-            </a>
-            <a href="visitor_records.php" class="btn btn-outline-light nav-btn-compact">
-                <i class="fa-solid fa-qrcode"></i><span>QR Directory</span>
-            </a>
-            <a href="register.php" class="btn btn-light nav-btn-compact">
-                <i class="fa-solid fa-user-plus"></i><span>Register Visitor</span>
-            </a>
-            <a href="audit_logs.php" class="btn btn-warning nav-btn-compact text-dark fw-semibold">
-                <i class="fa-solid fa-shield-halved"></i><span>Audit &amp; Backups</span>
-            </a>
-            <a href="logout.php" class="btn btn-danger nav-btn-compact" onclick="return confirm('Are you sure you want to log out?');">
-                <i class="fa-solid fa-right-from-bracket"></i><span>Logout</span>
-            </a>
-        </div>
+        <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-1 mt-2 mt-lg-0 small">
+            <li class="nav-item"><a class="nav-link" href="admin_gate_logs.php">Gate Logs</a></li>
+            <li class="nav-item"><a class="nav-link" href="visitor_records.php">QR Directory</a></li>
+            <li class="nav-item"><a class="nav-link" href="manage_guards.php">Guards</a></li>
+            <li class="nav-item"><a class="nav-link" href="audit_logs.php">Audit &amp; Backups</a></li>
+            <li class="nav-item ms-lg-2 my-1 my-lg-0">
+                <a href="register.php" class="btn btn-warning btn-sm fw-semibold text-dark px-3 rounded-3">
+                    <i class="fa-solid fa-plus me-1"></i>Register
+                </a>
+            </li>
+            <li class="nav-item dropdown ms-lg-1">
+                <a class="nav-link dropdown-toggle fw-semibold text-white" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                    <i class="fa-solid fa-user-shield text-warning me-1"></i>Admin
+                </a>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0 small">
+                    <li>
+                        <a class="dropdown-item text-danger" href="logout.php" onclick="return confirm('Are you sure you want to log out?');">
+                            <i class="fa-solid fa-right-from-bracket me-2"></i>Logout
+                        </a>
+                    </li>
+                </ul>
+            </li>
+        </ul>
     </div>
   </div>
 </nav>
@@ -267,192 +312,185 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
     </div>
 
     <?php if ($flash_success): ?>
-        <div class="alert alert-success alert-dismissible fade show no-print small" role="alert">
+        <div class="alert alert-success alert-dismissible fade show no-print small border-0 shadow-sm rounded-3" role="alert">
             <i class="fa-solid fa-circle-check me-1"></i> <?= htmlspecialchars($flash_success) ?>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     <?php endif; ?>
 
     <?php if ($flash_error): ?>
-        <div class="alert alert-danger alert-dismissible fade show no-print small" role="alert">
+        <div class="alert alert-danger alert-dismissible fade show no-print small border-0 shadow-sm rounded-3" role="alert">
             <i class="fa-solid fa-triangle-exclamation me-1"></i> <?= htmlspecialchars($flash_error) ?>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     <?php endif; ?>
 
-    <!-- METRIC CARDS -->
+    <!-- SOFT MINIMALIST METRIC CARDS -->
     <div class="row g-3 mb-4 no-print">
         <div class="col-12 col-md-6">
-            <div class="card bg-primary text-white p-3 shadow-sm border-0 rounded-4">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <h3 class="fw-bold mb-0"><?= $total_registered ?></h3>
-                        <p class="mb-0 small opacity-75">Total Registered Visitors</p>
-                    </div>
-                    <i class="fa-solid fa-users fa-2x opacity-50"></i>
+            <div class="stat-card d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small mb-1">Total Registered Visitors</div>
+                    <h3 class="fw-bold mb-0 text-dark"><?= $total_registered ?></h3>
+                </div>
+                <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+                    <i class="fa-solid fa-users"></i>
                 </div>
             </div>
         </div>
         <div class="col-12 col-md-6">
-            <div class="card bg-success text-white p-3 shadow-sm border-0 rounded-4">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <h3 class="fw-bold mb-0"><?= $currently_inside ?></h3>
-                        <p class="mb-0 small opacity-75">Visitors Currently Inside Campus</p>
-                    </div>
-                    <i class="fa-solid fa-building-user fa-2x opacity-50"></i>
+            <div class="stat-card d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small mb-1">Visitors Currently Inside Campus</div>
+                    <h3 class="fw-bold mb-0 text-success"><?= $currently_inside ?></h3>
+                </div>
+                <div class="stat-icon bg-success bg-opacity-10 text-success">
+                    <i class="fa-solid fa-building-user"></i>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- TABLE SECTION WITH SEARCH & FILTER -->
-    <div class="card shadow-sm border-0 rounded-4 mb-4">
-        <div class="card-header bg-white py-3 d-flex flex-column flex-xl-row justify-content-between align-items-stretch align-items-xl-center gap-3">
-            <h5 class="mb-0 fw-bold text-success fs-6 fs-sm-5">
-                <i class="fa-solid fa-clipboard-list me-2"></i>Visitor Logs &amp; Reports
+    <!-- VISITOR DIRECTORY TABLE -->
+    <div class="main-card mb-4">
+        <div class="bg-white py-3 px-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 border-bottom">
+            <h5 class="mb-0 fw-semibold text-dark fs-6">
+                Visitor Directory
             </h5>
-            
-            <!-- Search & Filter Form -->
-            <form method="GET" class="d-flex gap-2 filter-form no-print">
-                <input type="text" name="search" class="form-control form-control-sm" placeholder="Search name, ID, office..." value="<?= htmlspecialchars($search) ?>">
-                <select name="status_filter" class="form-select form-select-sm filter-select" style="width: 155px;">
-                    <option value="">All Status</option>
-                    <option value="Inside" <?= $status_filter === 'Inside' ? 'selected' : '' ?>>Inside</option>
-                    <option value="Checked Out" <?= $status_filter === 'Checked Out' ? 'selected' : '' ?>>Checked Out</option>
-                    <option value="Registered Only" <?= $status_filter === 'Registered Only' ? 'selected' : '' ?>>Registered Only</option>
-                    <option value="Restricted" <?= $status_filter === 'Restricted' ? 'selected' : '' ?>>Restricted</option>
-                </select>
-                <button type="submit" class="btn btn-success btn-sm" title="Apply Filter"><i class="fa-solid fa-filter"></i></button>
-                <a href="index.php" class="btn btn-outline-secondary btn-sm" title="Reset"><i class="fa-solid fa-rotate"></i></a>
-            </form>
 
-            <div class="header-actions no-print">
-                <a href="admin_gate_logs.php" class="btn btn-outline-success btn-sm">
-                    <i class="fa-solid fa-clock-rotate-left me-1"></i> Gate Visit Logs
-                </a>
-                <a href="visitor_records.php" class="btn btn-outline-primary btn-sm">
-                    <i class="fa-solid fa-qrcode me-1"></i> View QR Passes
-                </a>
-                <button type="button" onclick="window.print()" class="btn btn-outline-secondary btn-sm">
-                    <i class="fa-solid fa-print me-1"></i> Print Report
+            <!-- Minimalist Search, Auto-Filter & Print -->
+            <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+                <form method="GET" class="d-flex align-items-center gap-2 filter-form">
+                    <div class="input-group input-group-sm" style="width: 220px;">
+                        <span class="input-group-text bg-white border-end-0 text-muted"><i class="fa-solid fa-magnifying-glass"></i></span>
+                        <input type="text" name="search" class="form-control border-start-0" placeholder="Search name, ID, office..." value="<?= htmlspecialchars($search) ?>">
+                    </div>
+                    <select name="status_filter" class="form-select form-select-sm rounded-3" style="width: 150px;" onchange="this.form.submit()">
+                        <option value="">All Status</option>
+                        <option value="Inside" <?= $status_filter === 'Inside' ? 'selected' : '' ?>>Inside</option>
+                        <option value="Checked Out" <?= $status_filter === 'Checked Out' ? 'selected' : '' ?>>Checked Out</option>
+                        <option value="Registered Only" <?= $status_filter === 'Registered Only' ? 'selected' : '' ?>>Registered Only</option>
+                        <option value="Restricted" <?= $status_filter === 'Restricted' ? 'selected' : '' ?>>Restricted</option>
+                    </select>
+                    <?php if ($search !== '' || $status_filter !== ''): ?>
+                        <a href="index.php" class="btn btn-ghost btn-sm rounded-3" title="Reset Filters">
+                            <i class="fa-solid fa-xmark"></i>
+                        </a>
+                    <?php endif; ?>
+                </form>
+
+                <button type="button" onclick="window.print()" class="btn btn-ghost btn-sm rounded-3" title="Print Report">
+                    <i class="fa-solid fa-print"></i>
                 </button>
             </div>
         </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-striped table-hover align-middle mb-0">
-                    <thead class="table-dark small">
-                        <tr>
-                            <th>#</th>
-                            <th>Photo</th>
-                            <th class="text-nowrap">Visitor ID</th>
-                            <th class="text-nowrap">Name</th>
-                            <th class="text-nowrap">Office Visited</th>
-                            <th>Purpose</th>
-                            <th class="text-nowrap">Check-In Time</th>
-                            <th>Status</th>
-                            <th class="no-print text-center text-nowrap">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody class="small">
-                        <?php if (count($logs) > 0): ?>
-                            <?php 
-                            $no = 1;
-                            foreach ($logs as $log): 
-                                $raw_pic = (string)($log['profile_pic'] ?? '');
-                                $pic = "uploads/default.png";
 
-                                if (strpos($raw_pic, 'data:image/') === 0) {
-                                    // Guard against oversized base64 strings exhausting PHP memory
-                                    if (strlen($raw_pic) <= 1500000) {
-                                        $pic = $raw_pic;
-                                    }
-                                } elseif ($raw_pic !== '') {
-                                    $pic_path = (strpos($raw_pic, 'uploads/') === 0) ? $raw_pic : "uploads/" . $raw_pic;
-                                    if (file_exists($pic_path)) {
-                                        $pic = $pic_path;
-                                    }
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Visitor</th>
+                        <th class="text-nowrap">Visitor ID</th>
+                        <th class="text-nowrap">Office Visited</th>
+                        <th>Purpose</th>
+                        <th class="text-nowrap">Last Check-In</th>
+                        <th>Status</th>
+                        <th class="no-print text-end text-nowrap">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="small">
+                    <?php if (count($logs) > 0): ?>
+                        <?php 
+                        $no = 1;
+                        foreach ($logs as $log): 
+                            $raw_pic = (string)($log['profile_pic'] ?? '');
+                            $pic = $default_avatar;
+
+                            if (strpos($raw_pic, 'data:image/') === 0) {
+                                if (strlen($raw_pic) <= 1500000) {
+                                    $pic = $raw_pic;
                                 }
+                            } elseif ($raw_pic !== '') {
+                                $pic_path = (strpos($raw_pic, 'uploads/') === 0) ? $raw_pic : "uploads/" . $raw_pic;
+                                if (file_exists($pic_path)) {
+                                    $pic = $pic_path;
+                                }
+                            }
 
-                                $is_restricted = ((int)($log['is_restricted'] ?? 0) === 1);
-                            ?>
-                            <tr class="<?= $is_restricted ? 'row-restricted' : '' ?>">
-                                <td class="fw-bold"><?= $no++ ?></td>
-                                <td>
-                                    <img src="<?= htmlspecialchars($pic) ?>" class="rounded-circle border" width="38" height="38" style="object-fit: cover;">
-                                </td>
-                                <td class="font-monospace text-nowrap"><?= htmlspecialchars($log['visitor_id']) ?></td>
-                                <td class="fw-semibold text-nowrap">
-                                    <?= htmlspecialchars($log['full_name']) ?>
-                                    <?php if ($is_restricted): ?>
-                                        <i class="fa-solid fa-ban text-danger ms-1" title="Restricted: <?= htmlspecialchars($log['restriction_reason'] ?? 'Watchlisted') ?>"></i>
-                                    <?php endif; ?>
-                                </td>
-                                <td><?= htmlspecialchars($log['office_to_visit']) ?></td>
-                                <td><?= htmlspecialchars($log['purpose']) ?></td>
-                                <td class="text-nowrap"><?= $log['check_in'] ? htmlspecialchars($log['check_in']) : '<span class="text-muted fst-italic">Not yet checked in</span>' ?></td>
-                                <td class="text-nowrap">
-                                    <?php if ($is_restricted): ?>
-                                        <span class="badge bg-danger"><i class="fa-solid fa-ban me-1"></i>Restricted</span>
-                                    <?php elseif ($log['status'] === 'Inside'): ?>
-                                        <span class="badge bg-success">Inside</span>
-                                    <?php elseif ($log['status'] === 'Checked Out'): ?>
-                                        <span class="badge bg-secondary">Checked Out</span>
-                                    <?php else: ?>
-                                        <span class="badge bg-warning text-dark">Registered Only</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td class="no-print text-center text-nowrap">
-                                    <!-- View Profile Button (shared modal) -->
+                            $is_restricted = ((int)($log['is_restricted'] ?? 0) === 1);
+                        ?>
+                        <tr class="<?= $is_restricted ? 'row-restricted' : '' ?>">
+                            <td class="text-muted"><?= $no++ ?></td>
+                            <td class="text-nowrap">
+                                <div class="d-flex align-items-center gap-2">
+                                    <img src="<?= htmlspecialchars($pic) ?>" class="rounded-circle border" width="34" height="34" style="object-fit: cover;">
+                                    <span class="fw-semibold text-dark"><?= htmlspecialchars($log['full_name']) ?></span>
+                                </div>
+                            </td>
+                            <td class="font-monospace text-muted text-nowrap"><?= htmlspecialchars($log['visitor_id']) ?></td>
+                            <td><?= htmlspecialchars($log['office_to_visit']) ?></td>
+                            <td class="text-muted"><?= htmlspecialchars($log['purpose']) ?></td>
+                            <td class="text-nowrap">
+                                <?= $log['check_in'] ? htmlspecialchars($log['check_in']) : '<span class="text-muted fst-italic">Not yet checked in</span>' ?>
+                            </td>
+                            <td class="text-nowrap">
+                                <?php if ($is_restricted): ?>
+                                    <span class="badge rounded-pill bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">Restricted</span>
+                                <?php elseif ($log['status'] === 'Inside'): ?>
+                                    <span class="badge rounded-pill bg-success bg-opacity-10 text-success border border-success border-opacity-25">Inside</span>
+                                <?php elseif ($log['status'] === 'Checked Out'): ?>
+                                    <span class="badge rounded-pill bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25">Checked Out</span>
+                                <?php else: ?>
+                                    <span class="badge rounded-pill bg-warning bg-opacity-10 text-dark border border-warning border-opacity-50">Registered Only</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="no-print text-end text-nowrap">
+                                <button type="button"
+                                        class="btn btn-ghost btn-sm rounded-3 me-1 btn-view-profile"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#viewProfileModal"
+                                        data-pic="<?= htmlspecialchars($pic, ENT_QUOTES) ?>"
+                                        data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
+                                        data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
+                                        data-restricted="<?= $is_restricted ? '1' : '0' ?>"
+                                        data-reason="<?= htmlspecialchars($log['restriction_reason'] ?? 'Flagged by Administrator', ENT_QUOTES) ?>"
+                                        data-contact="<?= htmlspecialchars($log['contact_no'] ?? 'N/A', ENT_QUOTES) ?>"
+                                        data-email="<?= htmlspecialchars($log['email'] ?? 'N/A', ENT_QUOTES) ?>"
+                                        data-sex="<?= htmlspecialchars($log['sex'] ?? 'N/A', ENT_QUOTES) ?>"
+                                        data-address="<?= htmlspecialchars($log['address'] ?? 'N/A', ENT_QUOTES) ?>"
+                                        data-office="<?= htmlspecialchars($log['office_to_visit'], ENT_QUOTES) ?>"
+                                        data-purpose="<?= htmlspecialchars($log['purpose'], ENT_QUOTES) ?>"
+                                        title="View Profile">
+                                    <i class="fa-regular fa-eye"></i>
+                                </button>
+
+                                <?php if ($is_restricted): ?>
+                                    <a href="index.php?unrestrict_visitor_id=<?= urlencode($log['visitor_id']) ?>"
+                                       class="btn btn-outline-success btn-sm rounded-3"
+                                       title="Lift Campus Restriction"
+                                       onclick="return confirm('Lift campus restriction for <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?> (<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>)?');">
+                                        Unrestrict
+                                    </a>
+                                <?php else: ?>
                                     <button type="button"
-                                            class="btn btn-info btn-sm text-white me-1 btn-view-profile"
+                                            class="btn btn-outline-danger btn-sm rounded-3 btn-restrict-visitor"
                                             data-bs-toggle="modal"
-                                            data-bs-target="#viewProfileModal"
-                                            data-pic="<?= htmlspecialchars($pic, ENT_QUOTES) ?>"
-                                            data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
+                                            data-bs-target="#restrictVisitorModal"
                                             data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
-                                            data-restricted="<?= $is_restricted ? '1' : '0' ?>"
-                                            data-reason="<?= htmlspecialchars($log['restriction_reason'] ?? 'Flagged by Administrator', ENT_QUOTES) ?>"
-                                            data-contact="<?= htmlspecialchars($log['contact_no'] ?? 'N/A', ENT_QUOTES) ?>"
-                                            data-email="<?= htmlspecialchars($log['email'] ?? 'N/A', ENT_QUOTES) ?>"
-                                            data-sex="<?= htmlspecialchars($log['sex'] ?? 'N/A', ENT_QUOTES) ?>"
-                                            data-address="<?= htmlspecialchars($log['address'] ?? 'N/A', ENT_QUOTES) ?>"
-                                            data-office="<?= htmlspecialchars($log['office_to_visit'], ENT_QUOTES) ?>"
-                                            data-purpose="<?= htmlspecialchars($log['purpose'], ENT_QUOTES) ?>"
-                                            title="View Profile">
-                                        <i class="fa-solid fa-eye"></i>
+                                            data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
+                                            title="Restrict Visitor">
+                                        Restrict
                                     </button>
-
-                                    <?php if ($is_restricted): ?>
-                                        <!-- Unrestrict / Lift Restriction Button -->
-                                        <a href="index.php?unrestrict_visitor_id=<?= urlencode($log['visitor_id']) ?>"
-                                           class="btn btn-outline-success btn-sm"
-                                           title="Lift Campus Restriction"
-                                           onclick="return confirm('Lift campus restriction for <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?> (<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>)?');">
-                                            <i class="fa-solid fa-circle-check me-1"></i>Unrestrict
-                                        </a>
-                                    <?php else: ?>
-                                        <!-- Restrict Visitor Button -->
-                                        <button type="button"
-                                                class="btn btn-outline-danger btn-sm btn-restrict-visitor"
-                                                data-bs-toggle="modal"
-                                                data-bs-target="#restrictVisitorModal"
-                                                data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
-                                                data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
-                                                title="Restrict Visitor">
-                                            <i class="fa-solid fa-ban me-1"></i>Restrict
-                                        </button>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr><td colspan="9" class="text-center p-4 text-muted">No visitor records found.</td></tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <tr><td colspan="8" class="text-center p-4 text-muted">No visitor records found.</td></tr>
+                    <?php endif; ?>
+                </tbody>
+            </table>
         </div>
     </div>
 </div>
@@ -460,15 +498,15 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 <!-- SHARED VISITOR PROFILE MODAL -->
 <div class="modal fade" id="viewProfileModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
+    <div class="modal-content border-0 shadow">
       <div class="modal-header bg-success text-white" id="profileModalHeader">
-        <h5 class="modal-title"><i class="fa-solid fa-id-card me-2"></i>Visitor Profile Details</h5>
+        <h6 class="modal-title fw-semibold"><i class="fa-solid fa-id-card me-2"></i>Visitor Profile Details</h6>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body text-center p-4">
-          <img src="uploads/default.png" id="profileModalPic" class="rounded-circle border mb-3 shadow-sm" width="110" height="110" style="object-fit: cover;">
-          <h4 class="fw-bold mb-1" id="profileModalName"></h4>
-          <p class="text-muted font-monospace small mb-2" id="profileModalId"></p>
+          <img src="<?= htmlspecialchars($default_avatar) ?>" id="profileModalPic" class="rounded-circle border mb-3 shadow-sm" width="96" height="96" style="object-fit: cover;">
+          <h5 class="fw-bold mb-1" id="profileModalName"></h5>
+          <p class="text-muted font-monospace small mb-3" id="profileModalId"></p>
 
           <div class="alert alert-danger py-2 px-3 small text-start mb-3 d-none" id="profileModalRestrictedAlert">
               <strong><i class="fa-solid fa-ban me-1"></i>Campus Entry Restricted:</strong>
@@ -484,8 +522,8 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
               <li class="list-group-item"><strong>Purpose:</strong> <span id="profileModalPurpose"></span></li>
           </ul>
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      <div class="modal-footer border-top-0">
+        <button type="button" class="btn btn-light btn-sm border" data-bs-dismiss="modal">Close</button>
       </div>
     </div>
   </div>
@@ -494,9 +532,9 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 <!-- RESTRICT VISITOR MODAL -->
 <div class="modal fade" id="restrictVisitorModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
-    <form method="POST" class="modal-content">
+    <form method="POST" class="modal-content border-0 shadow">
       <div class="modal-header bg-danger text-white">
-        <h5 class="modal-title fw-bold"><i class="fa-solid fa-ban me-2"></i>Restrict Visitor Access</h5>
+        <h6 class="modal-title fw-semibold"><i class="fa-solid fa-ban me-2"></i>Restrict Visitor Access</h6>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body small">
@@ -528,10 +566,10 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
               <textarea name="restriction_reason" id="restrictReasonInput" class="form-control form-control-sm" rows="2" placeholder="Enter official reason for restricting this visitor..." required></textarea>
           </div>
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+      <div class="modal-footer border-top-0">
+        <button type="button" class="btn btn-light btn-sm border" data-bs-dismiss="modal">Cancel</button>
         <button type="submit" class="btn btn-danger btn-sm fw-semibold">
-            <i class="fa-solid fa-ban me-1"></i>Confirm Restriction
+            Confirm Restriction
         </button>
       </div>
     </form>
@@ -579,7 +617,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 alertBox.classList.toggle('d-none', !isRestricted);
             }
 
-            document.getElementById('profileModalPic').src = this.getAttribute('data-pic') || 'uploads/default.png';
+            document.getElementById('profileModalPic').src = this.getAttribute('data-pic') || '';
             document.getElementById('profileModalName').textContent = this.getAttribute('data-name') || '';
             document.getElementById('profileModalId').textContent = this.getAttribute('data-id') || '';
             document.getElementById('profileModalReason').textContent = this.getAttribute('data-reason') || '';
