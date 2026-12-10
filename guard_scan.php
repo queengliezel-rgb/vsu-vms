@@ -9,56 +9,85 @@ if (!isset($_SESSION['user_id'])) {
     exit;
 }
 
+// Ensure restriction columns exist safely if not yet created
+try {
+    $colCheck = $pdo->query("SHOW COLUMNS FROM visitors LIKE 'is_restricted'")->fetch();
+    if (!$colCheck) {
+        $pdo->exec("ALTER TABLE visitors 
+                    ADD COLUMN is_restricted TINYINT(1) NOT NULL DEFAULT 0,
+                    ADD COLUMN restriction_reason VARCHAR(255) DEFAULT NULL");
+    }
+} catch (PDOException $e) {
+    // Ignore if already exists
+}
+
 $message = '';
 $msg_type = '';
 $scanned_visitor = null;
+$is_restricted_scan = false;
 
 // 2. Process check-in or check-out when a Visitor ID is scanned from the QR camera
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
     $visitor_id = trim($_POST['visitor_id']);
 
     if (!empty($visitor_id)) {
-        // Look up the visitor record in the database
-        $stmt = $pdo->prepare("SELECT * FROM visitors WHERE visitor_id = ?");
+        // Look up the visitor record in the database including restriction status
+        $stmt = $pdo->prepare("SELECT *, COALESCE(is_restricted, 0) AS is_restricted FROM visitors WHERE visitor_id = ? LIMIT 1");
         $stmt->execute([$visitor_id]);
-        $visitor = $stmt->fetch();
+        $visitor = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if ($visitor) {
-            // Check whether the visitor is currently marked as 'Inside'
-            $check_status = $pdo->prepare("SELECT * FROM visitor_logs WHERE visitor_id = ? AND status = 'Inside' ORDER BY id DESC LIMIT 1");
-            $check_status->execute([$visitor_id]);
-            $active_log = $check_status->fetch();
+            $scanned_visitor = $visitor;
 
-            if ($active_log) {
-                // Record check-out if the visitor already has an active entry
-                $update_log = $pdo->prepare("UPDATE visitor_logs SET check_out = NOW(), status = 'Checked Out' WHERE id = ?");
-                $update_log->execute([$active_log['id']]);
+            // Block entry/exit if the visitor is currently restricted by Admin
+            if ((int)($visitor['is_restricted'] ?? 0) === 1) {
+                $is_restricted_scan = true;
+                $reason = trim((string)($visitor['restriction_reason'] ?? '')) ?: 'Restricted from campus entry by Admin.';
 
-                // Record guard check-out in audit logs
                 logAuditEvent(
                     $pdo,
-                    'GUARD_QR_CHECK_OUT',
-                    "Checked out visitor {$visitor['full_name']} ({$visitor_id}) at gate scanner."
+                    'GUARD_BLOCKED_RESTRICTED_SCAN',
+                    "Blocked QR scan for RESTRICTED visitor {$visitor['full_name']} ({$visitor_id}). Reason: {$reason}"
                 );
-                
-                $message = "Successfully Checked Out: " . htmlspecialchars($visitor['full_name']);
-                $msg_type = "warning";
-                $scanned_visitor = $visitor;
+
+                $message = "RESTRICTED VISITOR: Access denied for " . htmlspecialchars($visitor['full_name']) .
+                           " (" . htmlspecialchars($visitor_id) . ") — Reason: " . htmlspecialchars($reason);
+                $msg_type = "danger";
             } else {
-                // Create a new check-in log if the visitor is not currently inside
-                $insert_log = $pdo->prepare("INSERT INTO visitor_logs (visitor_id, check_in, status) VALUES (?, NOW(), 'Inside')");
-                $insert_log->execute([$visitor_id]);
+                // Check whether the visitor is currently marked as 'Inside'
+                $check_status = $pdo->prepare("SELECT * FROM visitor_logs WHERE visitor_id = ? AND status = 'Inside' ORDER BY id DESC LIMIT 1");
+                $check_status->execute([$visitor_id]);
+                $active_log = $check_status->fetch();
 
-                // Record guard check-in in audit logs
-                logAuditEvent(
-                    $pdo,
-                    'GUARD_QR_CHECK_IN',
-                    "Checked in visitor {$visitor['full_name']} ({$visitor_id}) to {$visitor['office_to_visit']}."
-                );
-                
-                $message = "Successfully Checked In: " . htmlspecialchars($visitor['full_name']);
-                $msg_type = "success";
-                $scanned_visitor = $visitor;
+                if ($active_log) {
+                    // Record check-out if the visitor already has an active entry
+                    $update_log = $pdo->prepare("UPDATE visitor_logs SET check_out = NOW(), status = 'Checked Out' WHERE id = ?");
+                    $update_log->execute([$active_log['id']]);
+
+                    // Record guard check-out in audit logs
+                    logAuditEvent(
+                        $pdo,
+                        'GUARD_QR_CHECK_OUT',
+                        "Checked out visitor {$visitor['full_name']} ({$visitor_id}) at gate scanner."
+                    );
+                    
+                    $message = "Successfully Checked Out: " . htmlspecialchars($visitor['full_name']);
+                    $msg_type = "warning";
+                } else {
+                    // Create a new check-in log if the visitor is not currently inside
+                    $insert_log = $pdo->prepare("INSERT INTO visitor_logs (visitor_id, check_in, status) VALUES (?, NOW(), 'Inside')");
+                    $insert_log->execute([$visitor_id]);
+
+                    // Record guard check-in in audit logs
+                    logAuditEvent(
+                        $pdo,
+                        'GUARD_QR_CHECK_IN',
+                        "Checked in visitor {$visitor['full_name']} ({$visitor_id}) to {$visitor['office_to_visit']}."
+                    );
+                    
+                    $message = "Successfully Checked In: " . htmlspecialchars($visitor['full_name']);
+                    $msg_type = "success";
+                }
             }
         } else {
             // Record failed/invalid QR scan attempt in audit logs
@@ -117,6 +146,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
             border: 1px solid #e9ecef;
         }
 
+        .scanner-card-restricted {
+            border: 2px solid #dc3545 !important;
+            background-color: #fff5f5 !important;
+        }
+
         #video {
             width: 100%;
             max-width: 400px;
@@ -171,7 +205,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
 
             <?php if ($message): ?>
                 <div class="alert alert-<?= $msg_type ?> py-3 px-3 mb-4 fw-bold rounded-3 shadow-sm">
-                    <i class="fa-solid fa-circle-info me-2"></i> <?= $message ?>
+                    <i class="fa-solid <?= $is_restricted_scan ? 'fa-ban' : 'fa-circle-info' ?> me-2"></i> <?= $message ?>
                 </div>
             <?php endif; ?>
 
@@ -196,8 +230,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['visitor_id'])) {
 
         <?php if ($scanned_visitor): ?>
             <!-- Recent Scanned Details -->
-            <div class="scanner-card mt-4 bg-light">
-                <h5 class="fw-bold text-dark mb-3"><i class="fa-solid fa-id-card text-success me-2"></i> Last Scanned Visitor Details</h5>
+            <div class="scanner-card mt-4 <?= $is_restricted_scan ? 'scanner-card-restricted' : 'bg-light' ?>">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <h5 class="fw-bold text-dark mb-0">
+                        <i class="fa-solid fa-id-card <?= $is_restricted_scan ? 'text-danger' : 'text-success' ?> me-2"></i> Last Scanned Visitor Details
+                    </h5>
+                    <?php if ($is_restricted_scan): ?>
+                        <span class="badge bg-danger px-3 py-2"><i class="fa-solid fa-ban me-1"></i>RESTRICTED</span>
+                    <?php else: ?>
+                        <span class="badge bg-success px-3 py-2"><i class="fa-solid fa-circle-check me-1"></i>CLEARED</span>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ($is_restricted_scan): ?>
+                    <div class="alert alert-danger py-2 px-3 small mb-3">
+                        <strong><i class="fa-solid fa-triangle-exclamation me-1"></i>Restriction Reason:</strong>
+                        <?= htmlspecialchars($scanned_visitor['restriction_reason'] ?? 'Flagged by Administrator') ?>
+                    </div>
+                <?php endif; ?>
+
                 <div class="row text-start small">
                     <div class="col-md-6 mb-2"><strong>Name:</strong> <?= htmlspecialchars($scanned_visitor['full_name']) ?></div>
                     <div class="col-md-6 mb-2"><strong>ID:</strong> <span class="font-monospace"><?= htmlspecialchars($scanned_visitor['visitor_id']) ?></span></div>
