@@ -171,13 +171,12 @@ $log_count = tableExists($pdo, 'visitor_logs')
                             <th>Role</th>
                             <th>Action</th>
                             <th>Details</th>
-                            <th>IP Address</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php if (empty($audit_logs)): ?>
                             <tr>
-                                <td colspan="7" class="text-center text-muted py-4">No audit logs recorded yet.</td>
+                                <td colspan="6" class="text-center text-muted py-4">No audit logs recorded yet.</td>
                             </tr>
                         <?php else: ?>
                             <?php foreach ($audit_logs as $index => $log): ?>
@@ -193,7 +192,6 @@ $log_count = tableExists($pdo, 'visitor_logs')
                                     </td>
                                     <td class="font-monospace small fw-semibold"><?= htmlspecialchars($log['action'] ?? '') ?></td>
                                     <td class="small"><?= htmlspecialchars($log['details'] ?? '') ?></td>
-                                    <td class="font-monospace small text-muted"><?= htmlspecialchars($log['ip_address'] ?? '') ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>
