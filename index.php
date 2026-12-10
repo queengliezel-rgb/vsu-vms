@@ -16,34 +16,46 @@ if (($_SESSION['role'] ?? '') !== 'admin') {
     exit;
 }
 
+// Ensure restriction columns exist in visitors table (safe auto-migration)
+try {
+    $colCheck = $pdo->query("SHOW COLUMNS FROM visitors LIKE 'is_restricted'")->fetch();
+    if (!$colCheck) {
+        $pdo->exec("ALTER TABLE visitors 
+                    ADD COLUMN is_restricted TINYINT(1) NOT NULL DEFAULT 0,
+                    ADD COLUMN restriction_reason VARCHAR(255) DEFAULT NULL");
+    }
+} catch (PDOException $e) {
+    // Ignore if already exists or handled manually
+}
+
 $flash_success = $_SESSION['flash_success'] ?? '';
 $flash_error   = $_SESSION['flash_error'] ?? '';
 unset($_SESSION['flash_success'], $_SESSION['flash_error']);
 
-// Handle UPDATE Visitor Details (CRUD - Update)
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit_visitor') {
-    $visitor_id      = trim($_POST['visitor_id'] ?? '');
-    $full_name       = trim($_POST['full_name'] ?? '');
-    $contact_no      = trim($_POST['contact_no'] ?? '');
-    $email           = strtolower(trim($_POST['email'] ?? ''));
-    $sex             = trim($_POST['sex'] ?? '');
-    $address         = trim($_POST['address'] ?? '');
-    $office_to_visit = trim($_POST['office_to_visit'] ?? '');
-    $purpose         = trim($_POST['purpose'] ?? '');
+// Handle RESTRICT Visitor (Campus Watchlist / Entry Restriction)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'restrict_visitor') {
+    $visitor_id = trim($_POST['visitor_id'] ?? '');
+    $reason     = trim($_POST['restriction_reason'] ?? '');
 
-    if ($visitor_id === '' || $full_name === '' || $contact_no === '' || $office_to_visit === '' || $purpose === '') {
-        $_SESSION['flash_error'] = "Please fill in all required visitor fields.";
-    } elseif (!preg_match('/^[0-9]{11}$/', $contact_no)) {
-        $_SESSION['flash_error'] = "Contact number must be strictly 11 digits.";
+    if ($visitor_id === '' || $reason === '') {
+        $_SESSION['flash_error'] = "Please provide a valid reason for restricting this visitor.";
     } else {
-        $stmt = $pdo->prepare("UPDATE visitors 
-                               SET full_name = ?, contact_no = ?, email = ?, sex = ?, address = ?, office_to_visit = ?, purpose = ? 
-                               WHERE visitor_id = ?");
-        if ($stmt->execute([$full_name, $contact_no, $email, $sex, $address, $office_to_visit, $purpose, $visitor_id])) {
-            logAuditEvent($pdo, 'ADMIN_UPDATE_VISITOR', "Updated visitor profile for {$full_name} ({$visitor_id}).");
-            $_SESSION['flash_success'] = "Visitor record ({$visitor_id}) updated successfully.";
-        } else {
-            $_SESSION['flash_error'] = "Failed to update visitor record.";
+        $v_stmt = $pdo->prepare("SELECT full_name FROM visitors WHERE visitor_id = ? LIMIT 1");
+        $v_stmt->execute([$visitor_id]);
+        $v_row = $v_stmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($v_row) {
+            $stmt = $pdo->prepare("UPDATE visitors SET is_restricted = 1, restriction_reason = ? WHERE visitor_id = ?");
+            if ($stmt->execute([$reason, $visitor_id])) {
+                logAuditEvent(
+                    $pdo,
+                    'ADMIN_RESTRICT_VISITOR',
+                    "Restricted visitor {$v_row['full_name']} ({$visitor_id}). Reason: {$reason}"
+                );
+                $_SESSION['flash_success'] = "Visitor {$v_row['full_name']} ({$visitor_id}) has been restricted from campus entry.";
+            } else {
+                $_SESSION['flash_error'] = "Failed to restrict visitor.";
+            }
         }
     }
 
@@ -52,26 +64,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit_
     exit;
 }
 
-// Handle SAFE DELETE Visitor (CRUD - Delete, blocked if currently Inside)
-if (isset($_GET['delete_visitor_id'])) {
-    $del_vid = trim($_GET['delete_visitor_id']);
+// Handle UNRESTRICT Visitor (Lift Campus Restriction)
+if (isset($_GET['unrestrict_visitor_id'])) {
+    $unrestrict_vid = trim($_GET['unrestrict_visitor_id']);
 
     $v_stmt = $pdo->prepare("SELECT full_name FROM visitors WHERE visitor_id = ? LIMIT 1");
-    $v_stmt->execute([$del_vid]);
+    $v_stmt->execute([$unrestrict_vid]);
     $v_row = $v_stmt->fetch(PDO::FETCH_ASSOC);
 
     if ($v_row) {
-        $active_check = $pdo->prepare("SELECT COUNT(*) FROM visitor_logs WHERE visitor_id = ? AND status = 'Inside'");
-        $active_check->execute([$del_vid]);
-
-        if ((int)$active_check->fetchColumn() > 0) {
-            $_SESSION['flash_error'] = "Cannot delete visitor {$del_vid} while currently checked in inside campus.";
-        } else {
-            $pdo->prepare("DELETE FROM visitor_logs WHERE visitor_id = ?")->execute([$del_vid]);
-            $pdo->prepare("DELETE FROM visitors WHERE visitor_id = ?")->execute([$del_vid]);
-
-            logAuditEvent($pdo, 'ADMIN_DELETE_VISITOR', "Deleted visitor record {$v_row['full_name']} ({$del_vid}).");
-            $_SESSION['flash_success'] = "Visitor record ({$del_vid}) has been deleted and recorded in audit logs.";
+        $stmt = $pdo->prepare("UPDATE visitors SET is_restricted = 0, restriction_reason = NULL WHERE visitor_id = ?");
+        if ($stmt->execute([$unrestrict_vid])) {
+            logAuditEvent(
+                $pdo,
+                'ADMIN_UNRESTRICT_VISITOR',
+                "Lifted campus restriction for visitor {$v_row['full_name']} ({$unrestrict_vid})."
+            );
+            $_SESSION['flash_success'] = "Campus restriction lifted for {$v_row['full_name']} ({$unrestrict_vid}).";
         }
     }
 
@@ -96,7 +105,9 @@ $total_registered = $pdo->query("SELECT COUNT(*) FROM visitors")->fetchColumn();
 $currently_inside = $pdo->query("SELECT COUNT(*) FROM visitor_logs WHERE status = 'Inside'")->fetchColumn();
 
 // Build query with search and filters
-$query = "SELECT v.visitor_id, v.full_name, v.contact_no, v.address, v.sex, v.email, v.profile_pic, v.office_to_visit, v.purpose, l.id AS log_id, l.check_in, l.check_out, l.status 
+$query = "SELECT v.visitor_id, v.full_name, v.contact_no, v.address, v.sex, v.email, v.profile_pic, 
+                 v.office_to_visit, v.purpose, COALESCE(v.is_restricted, 0) AS is_restricted, v.restriction_reason,
+                 l.id AS log_id, l.check_in, l.check_out, l.status 
           FROM visitors v 
           LEFT JOIN visitor_logs l ON v.visitor_id = l.visitor_id WHERE 1=1";
 
@@ -114,7 +125,9 @@ if ($status_filter === 'Inside') {
 } elseif ($status_filter === 'Checked Out') {
     $query .= " AND l.status = 'Checked Out'";
 } elseif ($status_filter === 'Registered Only') {
-    $query .= " AND l.status IS NULL";
+    $query .= " AND l.status IS NULL AND COALESCE(v.is_restricted, 0) = 0";
+} elseif ($status_filter === 'Restricted') {
+    $query .= " AND COALESCE(v.is_restricted, 0) = 1";
 }
 
 $query .= " ORDER BY v.id DESC";
@@ -168,6 +181,10 @@ $logs = $stmt->fetchAll();
             font-weight: 600;
             color: #fff;
             white-space: nowrap;
+        }
+
+        .row-restricted {
+            background-color: #fff5f5 !important;
         }
 
         @media (max-width: 575.98px) {
@@ -288,11 +305,12 @@ $logs = $stmt->fetchAll();
             <!-- Search & Filter Form -->
             <form method="GET" class="d-flex gap-2 filter-form no-print">
                 <input type="text" name="search" class="form-control form-control-sm" placeholder="Search name, ID, office..." value="<?= htmlspecialchars($search) ?>">
-                <select name="status_filter" class="form-select form-select-sm filter-select" style="width: 150px;">
+                <select name="status_filter" class="form-select form-select-sm filter-select" style="width: 155px;">
                     <option value="">All Status</option>
                     <option value="Inside" <?= $status_filter === 'Inside' ? 'selected' : '' ?>>Inside</option>
                     <option value="Checked Out" <?= $status_filter === 'Checked Out' ? 'selected' : '' ?>>Checked Out</option>
                     <option value="Registered Only" <?= $status_filter === 'Registered Only' ? 'selected' : '' ?>>Registered Only</option>
+                    <option value="Restricted" <?= $status_filter === 'Restricted' ? 'selected' : '' ?>>Restricted</option>
                 </select>
                 <button type="submit" class="btn btn-success btn-sm" title="Apply Filter"><i class="fa-solid fa-filter"></i></button>
                 <a href="index.php" class="btn btn-outline-secondary btn-sm" title="Reset"><i class="fa-solid fa-rotate"></i></a>
@@ -339,22 +357,30 @@ $logs = $stmt->fetchAll();
                                 } else {
                                     $pic = "uploads/default.png";
                                 }
-                                
+
+                                $is_restricted = ((int)($log['is_restricted'] ?? 0) === 1);
                                 $safe_vid = preg_replace('/[^a-zA-Z0-9_-]/', '', $log['visitor_id']);
                                 $modal_id = 'profileModal' . $safe_vid;
                             ?>
-                            <tr>
+                            <tr class="<?= $is_restricted ? 'row-restricted' : '' ?>">
                                 <td class="fw-bold"><?= $no++ ?></td>
                                 <td>
                                     <img src="<?= htmlspecialchars($pic) ?>" class="rounded-circle border" width="38" height="38" style="object-fit: cover;">
                                 </td>
                                 <td class="font-monospace text-nowrap"><?= htmlspecialchars($log['visitor_id']) ?></td>
-                                <td class="fw-semibold text-nowrap"><?= htmlspecialchars($log['full_name']) ?></td>
+                                <td class="fw-semibold text-nowrap">
+                                    <?= htmlspecialchars($log['full_name']) ?>
+                                    <?php if ($is_restricted): ?>
+                                        <i class="fa-solid fa-ban text-danger ms-1" title="Restricted: <?= htmlspecialchars($log['restriction_reason'] ?? 'Watchlisted') ?>"></i>
+                                    <?php endif; ?>
+                                </td>
                                 <td><?= htmlspecialchars($log['office_to_visit']) ?></td>
                                 <td><?= htmlspecialchars($log['purpose']) ?></td>
                                 <td class="text-nowrap"><?= $log['check_in'] ? htmlspecialchars($log['check_in']) : '<span class="text-muted fst-italic">Not yet checked in</span>' ?></td>
                                 <td class="text-nowrap">
-                                    <?php if ($log['status'] === 'Inside'): ?>
+                                    <?php if ($is_restricted): ?>
+                                        <span class="badge bg-danger"><i class="fa-solid fa-ban me-1"></i>Restricted</span>
+                                    <?php elseif ($log['status'] === 'Inside'): ?>
                                         <span class="badge bg-success">Inside</span>
                                     <?php elseif ($log['status'] === 'Checked Out'): ?>
                                         <span class="badge bg-secondary">Checked Out</span>
@@ -363,43 +389,30 @@ $logs = $stmt->fetchAll();
                                     <?php endif; ?>
                                 </td>
                                 <td class="no-print text-center text-nowrap">
-                                    <!-- View Profile Button Modal Trigger -->
+                                    <!-- View Profile Button -->
                                     <button type="button" class="btn btn-info btn-sm text-white me-1" data-bs-toggle="modal" data-bs-target="#<?= $modal_id ?>" title="View Profile">
                                         <i class="fa-solid fa-eye"></i>
                                     </button>
 
-                                    <!-- Edit Visitor Button (opens shared Edit Modal cleanly) -->
-                                    <button type="button"
-                                            class="btn btn-warning btn-sm text-dark me-1 btn-edit-visitor"
-                                            data-bs-toggle="modal"
-                                            data-bs-target="#editVisitorModal"
-                                            data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
-                                            data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
-                                            data-contact="<?= htmlspecialchars($log['contact_no'] ?? '', ENT_QUOTES) ?>"
-                                            data-sex="<?= htmlspecialchars($log['sex'] ?? '', ENT_QUOTES) ?>"
-                                            data-email="<?= htmlspecialchars($log['email'] ?? '', ENT_QUOTES) ?>"
-                                            data-address="<?= htmlspecialchars($log['address'] ?? '', ENT_QUOTES) ?>"
-                                            data-office="<?= htmlspecialchars($log['office_to_visit'], ENT_QUOTES) ?>"
-                                            data-purpose="<?= htmlspecialchars($log['purpose'], ENT_QUOTES) ?>"
-                                            title="Edit Visitor">
-                                        <i class="fa-solid fa-pen-to-square"></i>
-                                    </button>
-
-                                    <?php if ($log['status'] === 'Inside'): ?>
-                                        <button type="button"
-                                                class="btn btn-danger btn-sm disabled"
-                                                disabled
-                                                aria-disabled="true"
-                                                title="Admin cannot check out visitors">
-                                            Log Out
-                                        </button>
-                                    <?php else: ?>
-                                        <a href="index.php?delete_visitor_id=<?= urlencode($log['visitor_id']) ?>" 
-                                           class="btn btn-outline-danger btn-sm" 
-                                           title="Delete Visitor"
-                                           onclick="return confirm('Delete visitor <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?> (<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>)? This will be logged in Audit Logs.');">
-                                           <i class="fa-solid fa-trash"></i>
+                                    <?php if ($is_restricted): ?>
+                                        <!-- Unrestrict / Lift Restriction Button -->
+                                        <a href="index.php?unrestrict_visitor_id=<?= urlencode($log['visitor_id']) ?>"
+                                           class="btn btn-outline-success btn-sm"
+                                           title="Lift Campus Restriction"
+                                           onclick="return confirm('Lift campus restriction for <?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?> (<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>)?');">
+                                            <i class="fa-solid fa-circle-check me-1"></i>Unrestrict
                                         </a>
+                                    <?php else: ?>
+                                        <!-- Restrict Visitor Button -->
+                                        <button type="button"
+                                                class="btn btn-outline-danger btn-sm btn-restrict-visitor"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#restrictVisitorModal"
+                                                data-id="<?= htmlspecialchars($log['visitor_id'], ENT_QUOTES) ?>"
+                                                data-name="<?= htmlspecialchars($log['full_name'], ENT_QUOTES) ?>"
+                                                title="Restrict Visitor">
+                                            <i class="fa-solid fa-ban me-1"></i>Restrict
+                                        </button>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -408,14 +421,21 @@ $logs = $stmt->fetchAll();
                             <div class="modal fade" id="<?= $modal_id ?>" tabindex="-1" aria-hidden="true">
                               <div class="modal-dialog modal-dialog-centered">
                                 <div class="modal-content">
-                                  <div class="modal-header bg-success text-white">
+                                  <div class="modal-header <?= $is_restricted ? 'bg-danger' : 'bg-success' ?> text-white">
                                     <h5 class="modal-title"><i class="fa-solid fa-id-card me-2"></i>Visitor Profile Details</h5>
                                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                                   </div>
                                   <div class="modal-body text-center p-4">
                                       <img src="<?= htmlspecialchars($pic) ?>" class="rounded-circle border mb-3 shadow-sm" width="110" height="110" style="object-fit: cover;">
                                       <h4 class="fw-bold mb-1"><?= htmlspecialchars($log['full_name']) ?></h4>
-                                      <p class="text-muted font-monospace small mb-3"><?= htmlspecialchars($log['visitor_id']) ?></p>
+                                      <p class="text-muted font-monospace small mb-2"><?= htmlspecialchars($log['visitor_id']) ?></p>
+
+                                      <?php if ($is_restricted): ?>
+                                          <div class="alert alert-danger py-2 px-3 small text-start mb-3">
+                                              <strong><i class="fa-solid fa-ban me-1"></i>Campus Entry Restricted:</strong>
+                                              <?= htmlspecialchars($log['restriction_reason'] ?? 'Flagged by Administrator') ?>
+                                          </div>
+                                      <?php endif; ?>
                                       
                                       <ul class="list-group list-group-flush text-start small">
                                           <li class="list-group-item"><strong>Contact Number:</strong> <?= htmlspecialchars($log['contact_no'] ?? 'N/A') ?></li>
@@ -445,63 +465,48 @@ $logs = $stmt->fetchAll();
     </div>
 </div>
 
-<!-- SHARED EDIT VISITOR MODAL (Outside table-responsive so layout never clips) -->
-<div class="modal fade" id="editVisitorModal" tabindex="-1" aria-hidden="true">
+<!-- RESTRICT VISITOR MODAL -->
+<div class="modal fade" id="restrictVisitorModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <form method="POST" class="modal-content">
-      <div class="modal-header bg-warning text-dark">
-        <h5 class="modal-title fw-bold"><i class="fa-solid fa-pen-to-square me-2"></i>Edit Visitor Details</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      <div class="modal-header bg-danger text-white">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-ban me-2"></i>Restrict Visitor Access</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body small">
-          <input type="hidden" name="action" value="edit_visitor">
-          <input type="hidden" name="visitor_id" id="editVisitorIdHidden">
+          <input type="hidden" name="action" value="restrict_visitor">
+          <input type="hidden" name="visitor_id" id="restrictVisitorIdHidden">
+
+          <div class="alert alert-warning py-2 px-3 small mb-3">
+              <i class="fa-solid fa-triangle-exclamation me-1"></i>
+              Restricting this visitor preserves their historical log while flagging their account as restricted from campus entry.
+          </div>
 
           <div class="mb-2">
+              <label class="form-label fw-semibold">Visitor Name</label>
+              <input type="text" id="restrictVisitorNameDisplay" class="form-control form-control-sm fw-semibold" disabled>
+          </div>
+          <div class="mb-2">
               <label class="form-label fw-semibold">Visitor ID</label>
-              <input type="text" id="editVisitorIdDisplay" class="form-control form-control-sm font-monospace" disabled>
+              <input type="text" id="restrictVisitorIdDisplay" class="form-control form-control-sm font-monospace" disabled>
           </div>
           <div class="mb-2">
-              <label class="form-label fw-semibold">Full Name *</label>
-              <input type="text" name="full_name" id="editFullName" class="form-control form-control-sm" required>
-          </div>
-          <div class="row g-2 mb-2">
-              <div class="col-6">
-                  <label class="form-label fw-semibold">Contact No (11 digits) *</label>
-                  <input type="text" name="contact_no" id="editContactNo" maxlength="11" pattern="[0-9]{11}" class="form-control form-control-sm" required>
-              </div>
-              <div class="col-6">
-                  <label class="form-label fw-semibold">Sex</label>
-                  <select name="sex" id="editSex" class="form-select form-select-sm">
-                      <option value="">Select</option>
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                      <option value="Other">Other</option>
-                  </select>
-              </div>
-          </div>
-          <div class="mb-2">
-              <label class="form-label fw-semibold">Email Address</label>
-              <input type="email" name="email" id="editEmail" class="form-control form-control-sm">
-          </div>
-          <div class="mb-2">
-              <label class="form-label fw-semibold">Address</label>
-              <input type="text" name="address" id="editAddress" class="form-control form-control-sm">
-          </div>
-          <div class="row g-2">
-              <div class="col-6">
-                  <label class="form-label fw-semibold">Office to Visit *</label>
-                  <input type="text" name="office_to_visit" id="editOffice" class="form-control form-control-sm" required>
-              </div>
-              <div class="col-6">
-                  <label class="form-label fw-semibold">Purpose *</label>
-                  <input type="text" name="purpose" id="editPurpose" class="form-control form-control-sm" required>
-              </div>
+              <label class="form-label fw-semibold">Reason for Restriction <span class="text-danger">*</span></label>
+              <select class="form-select form-select-sm mb-2" id="restrictReasonPreset">
+                  <option value="">-- Select common reason or type below --</option>
+                  <option value="Invalid or falsified identification details">Invalid or falsified identification details</option>
+                  <option value="Violation of campus security policy">Violation of campus security policy</option>
+                  <option value="Unauthorized entry / unverified appointment">Unauthorized entry / unverified appointment</option>
+                  <option value="Disruptive behavior on campus premises">Disruptive behavior on campus premises</option>
+              </select>
+              <textarea name="restriction_reason" id="restrictReasonInput" class="form-control form-control-sm" rows="2" placeholder="Enter official reason for restricting this visitor..." required></textarea>
           </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-        <button type="submit" class="btn btn-success btn-sm fw-semibold">Save Changes</button>
+        <button type="submit" class="btn btn-danger btn-sm fw-semibold">
+            <i class="fa-solid fa-ban me-1"></i>Confirm Restriction
+        </button>
       </div>
     </form>
   </div>
@@ -511,18 +516,26 @@ $logs = $stmt->fetchAll();
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    document.querySelectorAll('.btn-edit-visitor').forEach(function (btn) {
+    const presetSelect = document.getElementById('restrictReasonPreset');
+    const reasonInput  = document.getElementById('restrictReasonInput');
+
+    if (presetSelect && reasonInput) {
+        presetSelect.addEventListener('change', function () {
+            if (this.value) {
+                reasonInput.value = this.value;
+            }
+        });
+    }
+
+    document.querySelectorAll('.btn-restrict-visitor').forEach(function (btn) {
         btn.addEventListener('click', function () {
-            const vid = this.getAttribute('data-id') || '';
-            document.getElementById('editVisitorIdHidden').value = vid;
-            document.getElementById('editVisitorIdDisplay').value = vid;
-            document.getElementById('editFullName').value = this.getAttribute('data-name') || '';
-            document.getElementById('editContactNo').value = this.getAttribute('data-contact') || '';
-            document.getElementById('editSex').value = this.getAttribute('data-sex') || '';
-            document.getElementById('editEmail').value = this.getAttribute('data-email') || '';
-            document.getElementById('editAddress').value = this.getAttribute('data-address') || '';
-            document.getElementById('editOffice').value = this.getAttribute('data-office') || '';
-            document.getElementById('editPurpose').value = this.getAttribute('data-purpose') || '';
+            const vid  = this.getAttribute('data-id') || '';
+            const name = this.getAttribute('data-name') || '';
+            document.getElementById('restrictVisitorIdHidden').value = vid;
+            document.getElementById('restrictVisitorIdDisplay').value = vid;
+            document.getElementById('restrictVisitorNameDisplay').value = name;
+            if (presetSelect) presetSelect.value = '';
+            if (reasonInput) reasonInput.value = '';
         });
     });
 });
