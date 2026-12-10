@@ -205,10 +205,11 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
             .header-actions {
                 width: 100%;
                 display: flex;
+                flex-wrap: wrap;
                 gap: 8px;
             }
             .header-actions .btn {
-                flex: 1;
+                flex: 1 1 auto;
             }
         }
 
@@ -235,6 +236,9 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
             <span class="admin-label-single text-center text-lg-start me-lg-1">
                 <i class="fa-solid fa-user-shield text-warning me-1"></i>Admin
             </span>
+            <a href="admin_gate_logs.php" class="btn btn-outline-light nav-btn-compact">
+                <i class="fa-solid fa-clock-rotate-left"></i><span>Gate Logs</span>
+            </a>
             <a href="manage_guards.php" class="btn btn-outline-light nav-btn-compact">
                 <i class="fa-solid fa-user-lock"></i><span>Manage Guards</span>
             </a>
@@ -324,6 +328,9 @@ $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
             </form>
 
             <div class="header-actions no-print">
+                <a href="admin_gate_logs.php" class="btn btn-outline-success btn-sm">
+                    <i class="fa-solid fa-clock-rotate-left me-1"></i> Gate Visit Logs
+                </a>
                 <a href="visitor_records.php" class="btn btn-outline-primary btn-sm">
                     <i class="fa-solid fa-qrcode me-1"></i> View QR Passes
                 </a>
