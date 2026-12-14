@@ -203,6 +203,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
             color: #1f2937;
             margin: 0;
+            overflow-x: hidden;
         }
 
         .navbar-vsu {
@@ -238,6 +239,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             align-items: center;
             justify-content: center;
             font-size: 1.1rem;
+            flex-shrink: 0;
         }
 
         .main-card {
@@ -252,6 +254,10 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             border: 0;
             border-top: 1px solid #e5e9e7;
             margin: 0;
+        }
+
+        .directory-table {
+            min-width: 780px;
         }
 
         .table thead th {
@@ -376,14 +382,27 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             color: #212529;
         }
 
+        .search-box-wrap {
+            width: 220px;
+        }
+
+        .status-select-wrap {
+            width: 150px;
+        }
+
         @media (max-width: 575.98px) {
             .filter-form {
+                flex-direction: column;
+                align-items: stretch !important;
                 width: 100%;
             }
-            .filter-form input,
-            .filter-form select {
-                flex: 1 1 auto;
-                width: auto !important;
+            .search-box-wrap,
+            .status-select-wrap {
+                width: 100% !important;
+            }
+            .toolbar-actions {
+                width: 100%;
+                justify-content: flex-end;
             }
         }
 
@@ -391,6 +410,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             .no-print { display: none !important; }
             body { background-color: #fff !important; }
             .main-card { border: none !important; box-shadow: none !important; }
+            .directory-table { min-width: 0 !important; }
         }
     </style>
 </head>
@@ -457,7 +477,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
     <!-- SOFT MINIMALIST METRIC CARDS -->
     <div class="row g-3 mb-4 no-print">
         <div class="col-12 col-md-6">
-            <div class="stat-card d-flex justify-content-between align-items-center">
+            <div class="stat-card d-flex justify-content-between align-items-center gap-3">
                 <div>
                     <div class="text-muted small mb-1">Total Registered Visitors</div>
                     <h3 class="fw-bold mb-0 text-dark"><?= $total_registered ?></h3>
@@ -468,7 +488,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
             </div>
         </div>
         <div class="col-12 col-md-6">
-            <div class="stat-card d-flex justify-content-between align-items-center">
+            <div class="stat-card d-flex justify-content-between align-items-center gap-3">
                 <div>
                     <div class="text-muted small mb-1">Visitors Currently Inside Campus</div>
                     <h3 class="fw-bold mb-0 text-success"><?= $currently_inside ?></h3>
@@ -482,43 +502,45 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 
     <!-- VISITOR DIRECTORY TABLE -->
     <div class="main-card mb-4">
-        <div class="bg-white py-3 px-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
+        <div class="bg-white py-3 px-3 px-sm-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
             <h5 class="mb-0 fw-semibold text-dark fs-6">
                 Visitor Directory
             </h5>
 
             <!-- Minimalist Search, Auto-Filter & Print -->
-            <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+            <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-2 no-print w-100 w-lg-auto justify-content-lg-end">
                 <form method="GET" class="d-flex align-items-center gap-2 filter-form">
                     <input type="hidden" name="per_page" value="<?= $per_page ?>">
-                    <div class="input-group input-group-sm" style="width: 220px;">
+                    <div class="input-group input-group-sm flex-nowrap search-box-wrap">
                         <span class="input-group-text bg-white border-end-0 text-muted"><i class="fa-solid fa-magnifying-glass"></i></span>
                         <input type="text" name="search" class="form-control border-start-0" placeholder="Search name, ID, office..." value="<?= htmlspecialchars($search) ?>">
                     </div>
-                    <select name="status_filter" class="form-select form-select-sm rounded-3" style="width: 150px;" onchange="this.form.submit()">
+                    <select name="status_filter" class="form-select form-select-sm rounded-3 status-select-wrap" onchange="this.form.submit()">
                         <option value="">All Status</option>
                         <option value="Inside" <?= $status_filter === 'Inside' ? 'selected' : '' ?>>Inside</option>
                         <option value="Checked Out" <?= $status_filter === 'Checked Out' ? 'selected' : '' ?>>Checked Out</option>
                         <option value="Registered Only" <?= $status_filter === 'Registered Only' ? 'selected' : '' ?>>Registered Only</option>
                         <option value="Restricted" <?= $status_filter === 'Restricted' ? 'selected' : '' ?>>Restricted</option>
                     </select>
+                </form>
+
+                <div class="d-flex align-items-center gap-2 toolbar-actions">
                     <?php if ($search !== '' || $status_filter !== ''): ?>
                         <a href="index.php" class="btn btn-ghost btn-sm rounded-3" title="Reset Filters">
                             <i class="fa-solid fa-xmark"></i>
                         </a>
                     <?php endif; ?>
-                </form>
-
-                <button type="button" onclick="window.print()" class="btn btn-ghost btn-sm rounded-3" title="Print Report">
-                    <i class="fa-solid fa-print"></i>
-                </button>
+                    <button type="button" onclick="window.print()" class="btn btn-ghost btn-sm rounded-3" title="Print Report">
+                        <i class="fa-solid fa-print"></i>
+                    </button>
+                </div>
             </div>
         </div>
 
         <hr class="section-divider">
 
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover align-middle mb-0 directory-table">
                 <thead>
                     <tr>
                         <th>#</th>
@@ -628,7 +650,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
         <hr class="section-divider no-print">
 
         <!-- PAGINATION FOOTER -->
-        <div class="px-4 py-3 bg-white d-flex flex-column flex-md-row justify-content-between align-items-center gap-3 small text-muted no-print">
+        <div class="px-3 px-sm-4 py-3 bg-white d-flex flex-column flex-md-row justify-content-between align-items-center gap-3 small text-muted no-print">
             <?php
             $startEntry = $total_entries > 0 ? $offset + 1 : 0;
             $endEntry   = min($total_entries, $offset + count($logs));
@@ -637,7 +659,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
                 Showing <strong class="text-dark"><?= $startEntry ?>–<?= $endEntry ?></strong> of <strong class="text-dark"><?= $total_entries ?></strong> entries
             </div>
 
-            <div class="d-flex flex-wrap align-items-center gap-3">
+            <div class="d-flex flex-wrap justify-content-center align-items-center gap-3">
                 <form method="GET" action="index.php" class="d-flex align-items-center gap-2">
                     <input type="hidden" name="search" value="<?= htmlspecialchars($search) ?>">
                     <input type="hidden" name="status_filter" value="<?= htmlspecialchars($status_filter) ?>">
