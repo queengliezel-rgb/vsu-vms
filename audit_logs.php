@@ -262,13 +262,14 @@ function buildAuditUrl(array $overrides = []): string
 </nav>
 
 <div class="container pb-5">
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-        <a href="security_backup.php" class="btn btn-success btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
+    <!-- Audit Logs Button (Kept) + Backup & Recovery Button (Added) -->
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <a href="audit_logs.php" class="btn btn-success btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
+            <i class="fa-solid fa-clipboard-list me-1"></i>Audit Logs
+        </a>
+        <a href="security_backup.php" class="btn btn-outline-success bg-white btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
             <i class="fa-solid fa-database me-1"></i>Backup &amp; Recovery
         </a>
-        <span class="text-muted small">
-            Open <strong>Backup &amp; Recovery</strong> for file backups and admin restore.
-        </span>
     </div>
 
     <div class="card-audit">
