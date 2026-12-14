@@ -2,21 +2,228 @@
 ob_start();
 session_start();
 
-require_once __DIR__ . '/file_backup_helper.php';
-require_once __DIR__ . '/restore_handler.php';
-
 if (!isset($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
     header('Location: login.php');
     exit();
 }
 
-$username  = trim((string)($_SESSION['username'] ?? 'admin'));
-$role      = 'admin';
-$backupDir = getBackupFolder();
+$username = trim((string)($_SESSION['username'] ?? 'admin'));
+$role     = 'admin';
 
-$flash_msg = $_SESSION['backup_flash'] ?? '';
-$flash_err = $_SESSION['backup_err'] ?? '';
-unset($_SESSION['backup_flash'], $_SESSION['backup_err']);
+function getSnapshotPath(): string
+{
+    $dir = __DIR__ . '/data';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+
+    $path = $dir . '/snapshot.json';
+    if (!is_file($path)) {
+        $initial = [
+            'visitors'     => [],
+            'visitor_logs' => [],
+            'audit_logs'   => [],
+        ];
+        @file_put_contents($path, json_encode($initial, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+    }
+
+    return $path;
+}
+
+function getBackupFolder(): string
+{
+    $dir = __DIR__ . '/backups';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    return $dir;
+}
+
+function normalizeRecordsAndHistory(array $rawData): array
+{
+    $visitors = is_array($rawData['visitors'] ?? null) ? array_values(array_filter($rawData['visitors'], 'is_array')) : [];
+    $logs     = is_array($rawData['visitor_logs'] ?? null) ? array_values(array_filter($rawData['visitor_logs'], 'is_array')) : [];
+    $audits   = is_array($rawData['audit_logs'] ?? null) ? array_values(array_filter($rawData['audit_logs'], 'is_array')) : [];
+
+    return [
+        'visitors'     => $visitors,
+        'visitor_logs' => $logs,
+        'audit_logs'   => $audits,
+    ];
+}
+
+function readSnapshotFile(): array
+{
+    $raw  = @file_get_contents(getSnapshotPath());
+    $data = $raw ? json_decode($raw, true) : null;
+    if (!is_array($data)) {
+        return [
+            'visitors'     => [],
+            'visitor_logs' => [],
+            'audit_logs'   => [],
+        ];
+    }
+    return normalizeRecordsAndHistory($data);
+}
+
+function writeSnapshotFile(array $data): bool
+{
+    $clean = normalizeRecordsAndHistory($data);
+    $json  = json_encode($clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    if ($json === false) {
+        return false;
+    }
+    return @file_put_contents(getSnapshotPath(), $json, LOCK_EX) !== false;
+}
+
+function appendFileAudit(string $username, string $role, string $action, string $details): void
+{
+    $snap = readSnapshotFile();
+    array_unshift($snap['audit_logs'], [
+        'created_at' => date('Y-m-d H:i:s'),
+        'username'   => $username,
+        'role'       => $role,
+        'action'     => $action,
+        'details'    => $details,
+    ]);
+    writeSnapshotFile($snap);
+}
+
+function buildRecordsAndHistoryExportJson(): string
+{
+    $snap    = readSnapshotFile();
+    $payload = [
+        'visitors'     => $snap['visitors'],
+        'visitor_logs' => $snap['visitor_logs'],
+        'audit_logs'   => $snap['audit_logs'],
+    ];
+    return (string)json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+}
+
+function createFileBackup(string $username, string $role): array
+{
+    $payload  = buildRecordsAndHistoryExportJson();
+    $filename = 'vsu_vms_backup_' . date('Ymd_His') . '.bak';
+    $filepath = getBackupFolder() . '/' . $filename;
+
+    if (@file_put_contents($filepath, $payload, LOCK_EX) === false) {
+        return ['ok' => false, 'message' => 'Failed to save backup file.'];
+    }
+
+    appendFileAudit($username, $role, 'SECURITY_BACKUP_CREATED', "Created records & history backup {$filename}.");
+    return ['ok' => true, 'message' => "Backup saved: {$filename}"];
+}
+
+function restoreDeletedFromBackupFile(string $rawFilename, string $username, string $role): array
+{
+    if ($role !== 'admin') {
+        return ['ok' => false, 'message' => 'Access denied: Admin privileges required.'];
+    }
+
+    $safeName = basename($rawFilename);
+    if ($safeName === '' || $safeName !== $rawFilename) {
+        return ['ok' => false, 'message' => 'Invalid backup filename.'];
+    }
+
+    $ext = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
+    if (!in_array($ext, ['bak', 'json'], true)) {
+        return ['ok' => false, 'message' => 'Only .bak and .json files can be restored.'];
+    }
+
+    $backupDir  = realpath(getBackupFolder());
+    $targetPath = $backupDir ? ($backupDir . DIRECTORY_SEPARATOR . $safeName) : '';
+    if ($backupDir === false || $targetPath === '' || !is_file($targetPath)) {
+        return ['ok' => false, 'message' => 'Backup file not found.'];
+    }
+
+    $realTarget = realpath($targetPath);
+    if ($realTarget === false || strpos($realTarget, $backupDir . DIRECTORY_SEPARATOR) !== 0) {
+        return ['ok' => false, 'message' => 'Invalid backup file path.'];
+    }
+
+    $rawContent = @file_get_contents($realTarget);
+    $backupData = $rawContent ? json_decode($rawContent, true) : null;
+    if (!is_array($backupData)) {
+        return ['ok' => false, 'message' => 'Backup file is invalid or corrupted.'];
+    }
+
+    $backup  = normalizeRecordsAndHistory($backupData);
+    $current = readSnapshotFile();
+
+    // Restore deleted visitor records (keyed by visitor_id)
+    $visitorsById = [];
+    foreach ($current['visitors'] as $v) {
+        $vid = trim((string)($v['visitor_id'] ?? ''));
+        if ($vid !== '') {
+            $visitorsById[$vid] = $v;
+        }
+    }
+    $restoredVisitors = 0;
+    foreach ($backup['visitors'] as $bv) {
+        $vid = trim((string)($bv['visitor_id'] ?? ''));
+        if ($vid !== '' && !isset($visitorsById[$vid])) {
+            $visitorsById[$vid] = $bv;
+            $restoredVisitors++;
+        }
+    }
+    $current['visitors'] = array_values($visitorsById);
+
+    // Restore deleted visitor_logs history
+    $seenLogs = [];
+    foreach ($current['visitor_logs'] as $log) {
+        $key = (isset($log['id']) && $log['id'] !== '')
+            ? 'id:' . (string)$log['id']
+            : 'hash:' . md5(json_encode($log));
+        $seenLogs[$key] = true;
+    }
+    $restoredLogs = 0;
+    foreach ($backup['visitor_logs'] as $blog) {
+        $key = (isset($blog['id']) && $blog['id'] !== '')
+            ? 'id:' . (string)$blog['id']
+            : 'hash:' . md5(json_encode($blog));
+        if (!isset($seenLogs[$key])) {
+            $current['visitor_logs'][] = $blog;
+            $seenLogs[$key] = true;
+            $restoredLogs++;
+        }
+    }
+
+    // Restore deleted audit_logs history
+    $seenAudits = [];
+    foreach ($current['audit_logs'] as $audit) {
+        $aKey = ((string)($audit['created_at'] ?? '')) . '|' .
+                ((string)($audit['action'] ?? '')) . '|' .
+                ((string)($audit['details'] ?? ''));
+        $seenAudits[$aKey] = true;
+    }
+    $restoredAudits = 0;
+    foreach ($backup['audit_logs'] as $baudit) {
+        $aKey = ((string)($baudit['created_at'] ?? '')) . '|' .
+                ((string)($baudit['action'] ?? '')) . '|' .
+                ((string)($baudit['details'] ?? ''));
+        if (!isset($seenAudits[$aKey])) {
+            $current['audit_logs'][] = $baudit;
+            $seenAudits[$aKey] = true;
+            $restoredAudits++;
+        }
+    }
+
+    if (!writeSnapshotFile($current)) {
+        return ['ok' => false, 'message' => 'Failed to write restored records to snapshot file.'];
+    }
+
+    appendFileAudit(
+        $username,
+        'admin',
+        'SECURITY_BACKUP_RESTORED',
+        "Restored from {$safeName}: +{$restoredVisitors} visitor(s), +{$restoredLogs} gate log(s), +{$restoredAudits} audit log(s)."
+    );
+
+    return [
+        'ok'      => true,
+        'message' => "Restored from {$safeName}: {$restoredVisitors} visitor(s), {$restoredLogs} gate log(s), and {$restoredAudits} audit log(s).",
+    ];
+}
 
 function formatBackupSize(int $bytes): string
 {
@@ -28,6 +235,11 @@ function formatBackupSize(int $bytes): string
     }
     return $bytes . ' B';
 }
+
+$backupDir = getBackupFolder();
+$flash_msg = $_SESSION['backup_flash'] ?? '';
+$flash_err = $_SESSION['backup_err'] ?? '';
+unset($_SESSION['backup_flash'], $_SESSION['backup_err']);
 
 // 1. Handle POST actions (file-based records & history only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -48,7 +260,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'restore_backup') {
-        $res = handleAdminBackupRestore();
+        $res = restoreDeletedFromBackupFile((string)($_POST['filename'] ?? ''), $username, $role);
         if ($res['ok']) {
             $_SESSION['backup_flash'] = $res['message'];
         } else {
@@ -93,7 +305,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $storedName = 'uploaded_' . date('Ymd_His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
                 $destPath   = $backupDir . '/' . $storedName;
-                if (move_uploaded_file((string)$file['tmp_name'], $destPath)) {
+                if (@move_uploaded_file((string)$file['tmp_name'], $destPath)) {
                     appendFileAudit($username, $role, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
                     $_SESSION['backup_flash'] = "Uploaded {$storedName}.";
                 } else {
@@ -265,9 +477,12 @@ $paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
 </nav>
 
 <div class="container pb-5">
-    <!-- Single Combined Button -->
-    <div class="mb-3">
-        <a href="security_backup.php" class="btn btn-success btn-sm fw-semibold px-3 py-2 rounded-3">
+    <!-- Audit Logs + Backup & Recovery Buttons -->
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <a href="audit_logs.php" class="btn btn-outline-success bg-white btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
+            <i class="fa-solid fa-clipboard-list me-1"></i>Audit Logs
+        </a>
+        <a href="security_backup.php" class="btn btn-success btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
             <i class="fa-solid fa-database me-1"></i>Backup &amp; Recovery
         </a>
     </div>
