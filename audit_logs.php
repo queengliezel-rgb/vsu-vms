@@ -262,6 +262,15 @@ function buildAuditUrl(array $overrides = []): string
 </nav>
 
 <div class="container pb-5">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <a href="security_backup.php" class="btn btn-success btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
+            <i class="fa-solid fa-database me-1"></i>Backup &amp; Recovery
+        </a>
+        <span class="text-muted small">
+            Open <strong>Backup &amp; Recovery</strong> for file backups and admin restore.
+        </span>
+    </div>
+
     <div class="card-audit">
         <form method="GET" action="audit_logs.php" class="filter-strip">
             <input type="hidden" name="per_page" value="<?= $per_page ?>">
@@ -325,14 +334,14 @@ function buildAuditUrl(array $overrides = []): string
                     <?php else: ?>
                         <?php foreach ($audit_logs as $log): ?>
                             <?php
-                            $rawTs     = (string)($log['created_at'] ?? '');
-                            $tsUnix    = $rawTs !== '' ? strtotime($rawTs) : false;
-                            $dateLine  = $tsUnix ? date('M j, Y', $tsUnix) : $rawTs;
-                            $timeLine  = $tsUnix ? date('h:i:s A', $tsUnix) : '';
-                            $uname     = trim((string)($log['username'] ?? 'System'));
-                            $roleLabel = ucfirst(strtolower(trim((string)($log['role'] ?? 'User'))));
-                            $rawAct    = (string)($log['action'] ?? '');
-                            $actLabel  = formatAuditActionLabel($rawAct);
+                            $rawTs      = (string)($log['created_at'] ?? '');
+                            $tsUnix     = $rawTs !== '' ? strtotime($rawTs) : false;
+                            $dateLine   = $tsUnix ? date('M j, Y', $tsUnix) : $rawTs;
+                            $timeLine   = $tsUnix ? date('h:i:s A', $tsUnix) : '';
+                            $uname      = trim((string)($log['username'] ?? 'System'));
+                            $roleLabel  = ucfirst(strtolower(trim((string)($log['role'] ?? 'User'))));
+                            $rawAct     = (string)($log['action'] ?? '');
+                            $actLabel   = formatAuditActionLabel($rawAct);
                             $badgeStyle = getActionBadgeStyle($rawAct);
                             $dotColor   = getActionDotColor($rawAct);
                             ?>
