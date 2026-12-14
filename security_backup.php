@@ -2,6 +2,9 @@
 ob_start();
 session_start();
 
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/audit_helper.php';
+
 if (!isset($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
     header('Location: login.php');
     exit();
@@ -9,6 +12,22 @@ if (!isset($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
 
 $username = trim((string)($_SESSION['username'] ?? 'admin'));
 $role     = 'admin';
+
+function recordSecurityAudit(PDO $pdo, string $action, string $details): void
+{
+    if (function_exists('logAuditAction')) {
+        logAuditAction(
+            $pdo,
+            (int)$_SESSION['user_id'],
+            (string)($_SESSION['username'] ?? 'admin'),
+            (string)($_SESSION['role'] ?? 'admin'),
+            $action,
+            $details
+        );
+    } elseif (function_exists('logAuditEvent')) {
+        logAuditEvent($pdo, $action, $details);
+    }
+}
 
 function getSnapshotPath(): string
 {
@@ -100,8 +119,9 @@ function buildRecordsAndHistoryExportJson(): string
     return (string)json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 }
 
-function createFileBackup(string $username, string $role): array
+function createFileBackup(PDO $pdo, string $username, string $role): array
 {
+    $snap     = readSnapshotFile();
     $payload  = buildRecordsAndHistoryExportJson();
     $filename = 'vsu_vms_backup_' . date('Ymd_His') . '.bak';
     $filepath = getBackupFolder() . '/' . $filename;
@@ -110,11 +130,15 @@ function createFileBackup(string $username, string $role): array
         return ['ok' => false, 'message' => 'Failed to save backup file.'];
     }
 
+    $vCount = count($snap['visitors']);
+    $lCount = count($snap['visitor_logs']);
     appendFileAudit($username, $role, 'SECURITY_BACKUP_CREATED', "Created records & history backup {$filename}.");
+    recordSecurityAudit($pdo, 'SECURITY_BACKUP_CREATED', "Created backup {$filename} ({$vCount} visitor(s), {$lCount} gate log(s)).");
+
     return ['ok' => true, 'message' => "Backup saved: {$filename}"];
 }
 
-function restoreDeletedFromBackupFile(string $rawFilename, string $username, string $role): array
+function restoreDeletedFromBackupFile(PDO $pdo, string $rawFilename, string $username, string $role): array
 {
     if ($role !== 'admin') {
         return ['ok' => false, 'message' => 'Access denied: Admin privileges required.'];
@@ -150,7 +174,6 @@ function restoreDeletedFromBackupFile(string $rawFilename, string $username, str
     $backup  = normalizeRecordsAndHistory($backupData);
     $current = readSnapshotFile();
 
-    // Restore deleted visitor records (keyed by visitor_id)
     $visitorsById = [];
     foreach ($current['visitors'] as $v) {
         $vid = trim((string)($v['visitor_id'] ?? ''));
@@ -168,7 +191,6 @@ function restoreDeletedFromBackupFile(string $rawFilename, string $username, str
     }
     $current['visitors'] = array_values($visitorsById);
 
-    // Restore deleted visitor_logs history
     $seenLogs = [];
     foreach ($current['visitor_logs'] as $log) {
         $key = (isset($log['id']) && $log['id'] !== '')
@@ -188,7 +210,6 @@ function restoreDeletedFromBackupFile(string $rawFilename, string $username, str
         }
     }
 
-    // Restore deleted audit_logs history
     $seenAudits = [];
     foreach ($current['audit_logs'] as $audit) {
         $aKey = ((string)($audit['created_at'] ?? '')) . '|' .
@@ -212,12 +233,9 @@ function restoreDeletedFromBackupFile(string $rawFilename, string $username, str
         return ['ok' => false, 'message' => 'Failed to write restored records to snapshot file.'];
     }
 
-    appendFileAudit(
-        $username,
-        'admin',
-        'SECURITY_BACKUP_RESTORED',
-        "Restored from {$safeName}: +{$restoredVisitors} visitor(s), +{$restoredLogs} gate log(s), +{$restoredAudits} audit log(s)."
-    );
+    $detailMsg = "Restored from {$safeName}: +{$restoredVisitors} visitor(s), +{$restoredLogs} gate log(s), +{$restoredAudits} audit log(s).";
+    appendFileAudit($username, 'admin', 'SECURITY_BACKUP_RESTORED', $detailMsg);
+    recordSecurityAudit($pdo, 'SECURITY_BACKUP_RESTORED', $detailMsg);
 
     return [
         'ok'      => true,
@@ -241,17 +259,12 @@ $flash_msg = $_SESSION['backup_flash'] ?? '';
 $flash_err = $_SESSION['backup_err'] ?? '';
 unset($_SESSION['backup_flash'], $_SESSION['backup_err']);
 
-// 1. Handle POST actions (file-based records & history only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = trim((string)($_POST['backup_action'] ?? ''));
 
     if ($action === 'create_backup') {
-        $res = createFileBackup($username, $role);
-        if ($res['ok']) {
-            $_SESSION['backup_flash'] = $res['message'];
-        } else {
-            $_SESSION['backup_err'] = $res['message'];
-        }
+        $res = createFileBackup($pdo, $username, $role);
+        $_SESSION[$res['ok'] ? 'backup_flash' : 'backup_err'] = $res['message'];
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
@@ -260,12 +273,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'restore_backup') {
-        $res = restoreDeletedFromBackupFile((string)($_POST['filename'] ?? ''), $username, $role);
-        if ($res['ok']) {
-            $_SESSION['backup_flash'] = $res['message'];
-        } else {
-            $_SESSION['backup_err'] = $res['message'];
-        }
+        $res = restoreDeletedFromBackupFile($pdo, (string)($_POST['filename'] ?? ''), $username, $role);
+        $_SESSION[$res['ok'] ? 'backup_flash' : 'backup_err'] = $res['message'];
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
@@ -278,6 +287,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $fullPath = $backupDir . '/' . $safeName;
         if ($safeName !== '' && is_file($fullPath) && @unlink($fullPath)) {
             appendFileAudit($username, $role, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
+            recordSecurityAudit($pdo, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
             $_SESSION['backup_flash'] = "Removed {$safeName}.";
         } else {
             $_SESSION['backup_err'] = 'Could not remove the selected backup file.';
@@ -307,6 +317,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $destPath   = $backupDir . '/' . $storedName;
                 if (@move_uploaded_file((string)$file['tmp_name'], $destPath)) {
                     appendFileAudit($username, $role, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
+                    recordSecurityAudit($pdo, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
                     $_SESSION['backup_flash'] = "Uploaded {$storedName}.";
                 } else {
                     $_SESSION['backup_err'] = 'Failed to save uploaded backup file.';
@@ -321,12 +332,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// 2. Direct download of a stored backup file or current snapshot export
 if (isset($_GET['download_file'])) {
     $safeName = basename(trim((string)$_GET['download_file']));
     $fullPath = $backupDir . '/' . $safeName;
     if ($safeName !== '' && is_file($fullPath)) {
         appendFileAudit($username, $role, 'SECURITY_BACKUP_EXPORT', "Downloaded security backup {$safeName}.");
+        recordSecurityAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded security backup {$safeName}.");
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
@@ -340,9 +351,14 @@ if (isset($_GET['download_file'])) {
 }
 
 if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
+    $snap     = readSnapshotFile();
     $payload  = buildRecordsAndHistoryExportJson();
     $filename = 'vsu_vms_security_backup_' . date('Ymd_His') . '.bak';
+    $vCount   = count($snap['visitors']);
+    $lCount   = count($snap['visitor_logs']);
+
     appendFileAudit($username, $role, 'SECURITY_BACKUP_EXPORT', "Downloaded records and history snapshot {$filename}.");
+    recordSecurityAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded backup {$filename} ({$vCount} visitor(s), {$lCount} gate log(s)).");
 
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -355,7 +371,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
     exit();
 }
 
-// 3. List stored backup files
 $saved_backups     = [];
 $last_backup_label = 'None yet';
 
@@ -477,7 +492,6 @@ $paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
 </nav>
 
 <div class="container pb-5">
-    <!-- Audit Logs + Backup & Recovery Buttons -->
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
         <a href="audit_logs.php" class="btn btn-outline-success bg-white btn-sm fw-semibold px-3 py-2 rounded-3 shadow-sm">
             <i class="fa-solid fa-clipboard-list me-1"></i>Audit Logs
