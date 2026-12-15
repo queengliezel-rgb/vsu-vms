@@ -1,8 +1,15 @@
 <?php
 ob_start();
 session_start();
+
+date_default_timezone_set('Asia/Manila');
+
 require_once 'config.php';
 require_once 'audit_helper.php';
+
+if (isset($pdo) && $pdo instanceof PDO) {
+    $pdo->exec("SET time_zone = '+08:00'");
+}
 
 // 1. Check if user is logged in
 if (!isset($_SESSION['user_id'])) {
@@ -123,8 +130,9 @@ $baseFrom = "FROM visitors v
 $params = [];
 
 if ($search !== '') {
-    $baseFrom .= " AND (v.full_name LIKE ? OR v.visitor_id LIKE ? OR v.office_to_visit LIKE ?)";
+    $baseFrom .= " AND (v.full_name LIKE ? OR v.visitor_id LIKE ? OR v.office_to_visit LIKE ? OR v.purpose LIKE ?)";
     $like      = "%$search%";
+    $params[]  = $like;
     $params[]  = $like;
     $params[]  = $like;
     $params[]  = $like;
@@ -383,7 +391,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
         }
 
         .search-box-wrap {
-            width: 220px;
+            width: 240px;
         }
 
         .status-select-wrap {
@@ -509,11 +517,11 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 
             <!-- Minimalist Search, Auto-Filter & Print -->
             <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-2 no-print w-100 w-lg-auto justify-content-lg-end">
-                <form method="GET" class="d-flex align-items-center gap-2 filter-form">
+                <form method="GET" action="index.php" id="visitorFilterForm" class="d-flex align-items-center gap-2 filter-form">
                     <input type="hidden" name="per_page" value="<?= $per_page ?>">
                     <div class="input-group input-group-sm flex-nowrap search-box-wrap">
                         <span class="input-group-text bg-white border-end-0 text-muted"><i class="fa-solid fa-magnifying-glass"></i></span>
-                        <input type="text" name="search" class="form-control border-start-0" placeholder="Search name, ID, office..." value="<?= htmlspecialchars($search) ?>">
+                        <input type="text" id="visitorSearchInput" name="search" class="form-control border-start-0" placeholder="Search name, ID, office, purpose..." value="<?= htmlspecialchars($search) ?>" autocomplete="off">
                     </div>
                     <select name="status_filter" class="form-select form-select-sm rounded-3 status-select-wrap" onchange="this.form.submit()">
                         <option value="">All Status</option>
@@ -730,7 +738,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 <!-- RESTRICT VISITOR MODAL -->
 <div class="modal fade" id="restrictVisitorModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
-    <form method="POST" class="modal-content border-0 shadow">
+    <form method="POST" action="index.php" class="modal-content border-0 shadow">
       <div class="modal-header bg-danger text-white">
         <h6 class="modal-title fw-semibold"><i class="fa-solid fa-ban me-2"></i>Restrict Visitor Access</h6>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -778,6 +786,18 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    const searchInput = document.getElementById('visitorSearchInput');
+    const filterForm  = document.getElementById('visitorFilterForm');
+    if (searchInput && filterForm) {
+        let searchTimer = null;
+        searchInput.addEventListener('input', function () {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(function () {
+                filterForm.submit();
+            }, 350);
+        });
+    }
+
     const presetSelect = document.getElementById('restrictReasonPreset');
     const reasonInput  = document.getElementById('restrictReasonInput');
 
