@@ -2,8 +2,14 @@
 ob_start();
 session_start();
 
+date_default_timezone_set('Asia/Manila');
+
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/audit_helper.php';
+
+if (isset($pdo) && $pdo instanceof PDO) {
+    $pdo->exec("SET time_zone = '+08:00'");
+}
 
 if (!isset($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
     header('Location: login.php');
@@ -33,7 +39,7 @@ function getSnapshotPath(): string
 {
     $dir = __DIR__ . '/data';
     if (!is_dir($dir)) {
-        @mkdir($dir, 0755, true);
+        @mkdir($dir, 0775, true);
     }
 
     $path = $dir . '/snapshot.json';
@@ -53,7 +59,7 @@ function getBackupFolder(): string
 {
     $dir = __DIR__ . '/backups';
     if (!is_dir($dir)) {
-        @mkdir($dir, 0755, true);
+        @mkdir($dir, 0775, true);
     }
     return $dir;
 }
@@ -121,13 +127,18 @@ function buildRecordsAndHistoryExportJson(): string
 
 function createFileBackup(PDO $pdo, string $username, string $role): array
 {
+    $backupDir = getBackupFolder();
+    if (!is_dir($backupDir) || !is_writable($backupDir)) {
+        return ['ok' => false, 'message' => 'Backup folder is not writable. Use Download Backup to keep an offline copy.'];
+    }
+
     $snap     = readSnapshotFile();
     $payload  = buildRecordsAndHistoryExportJson();
     $filename = 'vsu_vms_backup_' . date('Ymd_His') . '.bak';
-    $filepath = getBackupFolder() . '/' . $filename;
+    $filepath = $backupDir . '/' . $filename;
 
     if (@file_put_contents($filepath, $payload, LOCK_EX) === false) {
-        return ['ok' => false, 'message' => 'Failed to save backup file.'];
+        return ['ok' => false, 'message' => 'Failed to save backup file on server. Use Download Backup instead.'];
     }
 
     $vCount = count($snap['visitors']);
@@ -374,22 +385,24 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
 $saved_backups     = [];
 $last_backup_label = 'None yet';
 
-foreach (scandir($backupDir) ?: [] as $f) {
-    if ($f === '.' || $f === '..') {
-        continue;
+if (is_dir($backupDir)) {
+    foreach (scandir($backupDir) ?: [] as $f) {
+        if ($f === '.' || $f === '..') {
+            continue;
+        }
+        $full = $backupDir . '/' . $f;
+        if (!is_file($full)) {
+            continue;
+        }
+        $mtime = (int)filemtime($full);
+        $saved_backups[] = [
+            'name'      => $f,
+            'sub_label' => str_starts_with($f, 'uploaded_') ? 'Uploaded archive' : 'Records & history snapshot',
+            'mtime'     => $mtime,
+            'created'   => date('M j, Y g:i A', $mtime),
+            'size'      => formatBackupSize((int)filesize($full)),
+        ];
     }
-    $full = $backupDir . '/' . $f;
-    if (!is_file($full)) {
-        continue;
-    }
-    $mtime = (int)filemtime($full);
-    $saved_backups[] = [
-        'name'      => $f,
-        'sub_label' => str_starts_with($f, 'uploaded_') ? 'Uploaded archive' : 'Records & history snapshot',
-        'mtime'     => $mtime,
-        'created'   => date('M j, Y g:i A', $mtime),
-        'size'      => formatBackupSize((int)filesize($full)),
-    ];
 }
 
 usort($saved_backups, fn($a, $b) => $b['mtime'] <=> $a['mtime']);
