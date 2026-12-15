@@ -183,7 +183,7 @@ function vsuCreateVisitorBackup(PDO $pdo, string $username): array
     if ($encoded === false) {
         return [
             'ok'      => false,
-            'message' => 'Nabigo ang pag-encode ng backup JSON.',
+            'message' => 'Failed to encode backup JSON data.',
         ];
     }
 
@@ -205,7 +205,7 @@ function vsuCreateVisitorBackup(PDO $pdo, string $username): array
     } catch (Throwable $e) {
         return [
             'ok'      => false,
-            'message' => 'Hindi nai-save ang backup record sa database.',
+            'message' => 'Failed to save backup record to the database.',
         ];
     }
 
@@ -217,7 +217,7 @@ function vsuCreateVisitorBackup(PDO $pdo, string $username): array
 
     return [
         'ok'      => true,
-        'message' => "Na-save ang backup: {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s)).",
+        'message' => "Backup saved: {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s)).",
     ];
 }
 
@@ -316,23 +316,23 @@ function vsuGetBackupJsonByFilename(PDO $pdo, string $safeName): ?string
 function vsuRestoreFromBackupFile(PDO $pdo, string $rawFilename, string $username, string $role): array
 {
     if ($role !== 'admin') {
-        return ['ok' => false, 'message' => 'Admin access lamang ang maaaring mag-restore.'];
+        return ['ok' => false, 'message' => 'Only administrators are allowed to restore backups.'];
     }
 
     $safeName = basename($rawFilename);
     if ($safeName === '' || $safeName !== $rawFilename) {
-        return ['ok' => false, 'message' => 'Hindi valid ang backup filename.'];
+        return ['ok' => false, 'message' => 'Invalid backup filename.'];
     }
 
     $ext = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
     if (!in_array($ext, ['bak', 'json'], true)) {
-        return ['ok' => false, 'message' => '.bak at .json files lang ang maaaring i-restore.'];
+        return ['ok' => false, 'message' => 'Only .bak and .json backup files can be restored.'];
     }
 
     $rawJson = vsuGetBackupJsonByFilename($pdo, $safeName);
     $data    = $rawJson ? json_decode($rawJson, true) : null;
     if (!is_array($data)) {
-        return ['ok' => false, 'message' => 'Hindi mahanap o sira ang laman ng backup file.'];
+        return ['ok' => false, 'message' => 'Backup file could not be found or contains invalid data.'];
     }
 
     $visitors    = is_array($data['visitors'] ?? null) ? $data['visitors'] : [];
@@ -347,7 +347,7 @@ function vsuRestoreFromBackupFile(PDO $pdo, string $rawFilename, string $usernam
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        return ['ok' => false, 'message' => 'May error habang nagre-restore ng records sa database.'];
+        return ['ok' => false, 'message' => 'An error occurred while restoring records to the database.'];
     }
 
     vsuRecordAudit(
@@ -358,7 +358,7 @@ function vsuRestoreFromBackupFile(PDO $pdo, string $rawFilename, string $usernam
 
     return [
         'ok'      => true,
-        'message' => "Naibalik mula sa {$safeName}: {$restoredVisitors} visitor record(s) at {$restoredLogs} gate log(s).",
+        'message' => "Restored from {$safeName}: {$restoredVisitors} visitor record(s) and {$restoredLogs} gate log(s).",
     ];
 }
 
@@ -417,9 +417,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Ignore DB error if already absent
             }
             vsuRecordAudit($pdo, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
-            $_SESSION['backup_flash'] = "Natanggal ang {$safeName}.";
+            $_SESSION['backup_flash'] = "Deleted {$safeName}.";
         } else {
-            $_SESSION['backup_err'] = 'Hindi matanggal ang napiling backup file.';
+            $_SESSION['backup_err'] = 'Unable to delete the selected backup file.';
         }
         while (ob_get_level() > 0) {
             ob_end_clean();
@@ -433,19 +433,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $maxBytes = 8 * 1024 * 1024;
 
         if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            $_SESSION['backup_err'] = 'Pumili ng valid na backup file (.bak o .json).';
+            $_SESSION['backup_err'] = 'Please select a valid backup file (.bak or .json).';
         } elseif ((int)($file['size'] ?? 0) > $maxBytes) {
-            $_SESSION['backup_err'] = 'Hindi dapat lumagpas sa 8 MB ang backup file.';
+            $_SESSION['backup_err'] = 'Backup file size must not exceed 8 MB.';
         } else {
             $origName = basename((string)($file['name'] ?? ''));
             $ext      = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
             if (!in_array($ext, ['bak', 'json'], true)) {
-                $_SESSION['backup_err'] = 'Allowed formats lang ang .bak at .json.';
+                $_SESSION['backup_err'] = 'Only .bak and .json files are allowed.';
             } else {
                 $rawContent = @file_get_contents((string)$file['tmp_name']);
                 $decoded    = $rawContent ? json_decode($rawContent, true) : null;
                 if (!is_array($decoded)) {
-                    $_SESSION['backup_err'] = 'Hindi valid na JSON backup file ang napili.';
+                    $_SESSION['backup_err'] = 'The selected file is not a valid JSON backup.';
                 } else {
                     $storedName = 'uploaded_' . date('Ymd_His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
                     $destPath   = $backupDir . '/' . $storedName;
@@ -458,7 +458,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ");
                     $ins->execute([$storedName, strlen($rawContent), $rawContent, $username, date('Y-m-d H:i:s')]);
                     vsuRecordAudit($pdo, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
-                    $_SESSION['backup_flash'] = "Na-upload ang {$storedName}. I-click ang Restore sa listahan para ibalik ang records.";
+                    $_SESSION['backup_flash'] = "Uploaded {$storedName}. Click Restore in the list to restore its records.";
                 }
             }
         }
