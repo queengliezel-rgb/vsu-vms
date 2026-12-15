@@ -2,8 +2,14 @@
 ob_start();
 session_start();
 
+date_default_timezone_set('Asia/Manila');
+
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/audit_helper.php';
+
+if (isset($pdo) && $pdo instanceof PDO) {
+    $pdo->exec("SET time_zone = '+08:00'");
+}
 
 if (!isset($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
     header('Location: login.php');
