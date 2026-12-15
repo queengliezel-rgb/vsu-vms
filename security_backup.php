@@ -19,7 +19,7 @@ if (!isset($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
 $username = trim((string)($_SESSION['username'] ?? 'admin'));
 $role     = 'admin';
 
-function recordSecurityAudit(PDO $pdo, string $action, string $details): void
+function vsuRecordAudit(PDO $pdo, string $action, string $details): void
 {
     if (function_exists('logAuditAction')) {
         logAuditAction(
@@ -35,27 +35,7 @@ function recordSecurityAudit(PDO $pdo, string $action, string $details): void
     }
 }
 
-function getSnapshotPath(): string
-{
-    $dir = __DIR__ . '/data';
-    if (!is_dir($dir)) {
-        @mkdir($dir, 0775, true);
-    }
-
-    $path = $dir . '/snapshot.json';
-    if (!is_file($path)) {
-        $initial = [
-            'visitors'     => [],
-            'visitor_logs' => [],
-            'audit_logs'   => [],
-        ];
-        @file_put_contents($path, json_encode($initial, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-    }
-
-    return $path;
-}
-
-function getBackupFolder(): string
+function vsuGetBackupFolder(): string
 {
     $dir = __DIR__ . '/backups';
     if (!is_dir($dir)) {
@@ -64,197 +44,238 @@ function getBackupFolder(): string
     return $dir;
 }
 
-function normalizeRecordsAndHistory(array $rawData): array
+function vsuTableExists(PDO $pdo, string $table): bool
 {
-    $visitors = is_array($rawData['visitors'] ?? null) ? array_values(array_filter($rawData['visitors'], 'is_array')) : [];
-    $logs     = is_array($rawData['visitor_logs'] ?? null) ? array_values(array_filter($rawData['visitor_logs'], 'is_array')) : [];
-    $audits   = is_array($rawData['audit_logs'] ?? null) ? array_values(array_filter($rawData['audit_logs'], 'is_array')) : [];
-
-    return [
-        'visitors'     => $visitors,
-        'visitor_logs' => $logs,
-        'audit_logs'   => $audits,
-    ];
-}
-
-function readSnapshotFile(): array
-{
-    $raw  = @file_get_contents(getSnapshotPath());
-    $data = $raw ? json_decode($raw, true) : null;
-    if (!is_array($data)) {
-        return [
-            'visitors'     => [],
-            'visitor_logs' => [],
-            'audit_logs'   => [],
-        ];
-    }
-    return normalizeRecordsAndHistory($data);
-}
-
-function writeSnapshotFile(array $data): bool
-{
-    $clean = normalizeRecordsAndHistory($data);
-    $json  = json_encode($clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    if ($json === false) {
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?"
+        );
+        $stmt->execute([$table]);
+        return (int)$stmt->fetchColumn() > 0;
+    } catch (Throwable $e) {
         return false;
     }
-    return @file_put_contents(getSnapshotPath(), $json, LOCK_EX) !== false;
 }
 
-function appendFileAudit(string $username, string $role, string $action, string $details): void
+function vsuGetTableColumns(PDO $pdo, string $table): array
 {
-    $snap = readSnapshotFile();
-    array_unshift($snap['audit_logs'], [
-        'created_at' => date('Y-m-d H:i:s'),
-        'username'   => $username,
-        'role'       => $role,
-        'action'     => $action,
-        'details'    => $details,
-    ]);
-    writeSnapshotFile($snap);
+    try {
+        $stmt = $pdo->query("SHOW COLUMNS FROM `{$table}`");
+        $cols = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (!empty($row['Field'])) {
+                $cols[] = (string)$row['Field'];
+            }
+        }
+        return $cols;
+    } catch (Throwable $e) {
+        return [];
+    }
 }
 
-function buildRecordsAndHistoryExportJson(): string
+function vsuSafeFetchRows(PDO $pdo, string $table, int $limit = 0): array
 {
-    $snap    = readSnapshotFile();
-    $payload = [
-        'visitors'     => $snap['visitors'],
-        'visitor_logs' => $snap['visitor_logs'],
-        'audit_logs'   => $snap['audit_logs'],
+    if (!vsuTableExists($pdo, $table)) {
+        return [];
+    }
+    try {
+        $sql = "SELECT * FROM `{$table}` ORDER BY id ASC";
+        if ($table === 'audit_logs' && $limit > 0) {
+            $sql = "SELECT * FROM `{$table}` ORDER BY id DESC LIMIT " . (int)$limit;
+        }
+        $stmt = $pdo->query($sql);
+        return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+    } catch (Throwable $e) {
+        try {
+            $stmt = $pdo->query("SELECT * FROM `{$table}`");
+            return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        } catch (Throwable $e2) {
+            return [];
+        }
+    }
+}
+
+function vsuBuildVisitorBackupPayload(PDO $pdo): array
+{
+    $visitors    = vsuSafeFetchRows($pdo, 'visitors');
+    $visitorLogs = vsuSafeFetchRows($pdo, 'visitor_logs');
+    $auditLogs   = vsuSafeFetchRows($pdo, 'audit_logs', 500);
+
+    return [
+        'system'         => 'VSU Visitor System',
+        'exported_at'    => date('Y-m-d H:i:s'),
+        'exported_by'    => $_SESSION['username'] ?? 'admin',
+        'total_visitors' => count($visitors),
+        'total_logs'     => count($visitorLogs),
+        'visitors'       => $visitors,
+        'visitor_logs'   => $visitorLogs,
+        'audit_logs'     => $auditLogs,
     ];
-    return (string)json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 }
 
-function createFileBackup(PDO $pdo, string $username, string $role): array
+function vsuCreateVisitorBackup(PDO $pdo, string $username): array
 {
-    $backupDir = getBackupFolder();
+    $backupDir = vsuGetBackupFolder();
     if (!is_dir($backupDir) || !is_writable($backupDir)) {
-        return ['ok' => false, 'message' => 'Backup folder is not writable. Use Download Backup to keep an offline copy.'];
+        return [
+            'ok'      => false,
+            'message' => 'Hindi masulatan ang backups folder sa server. Gamitin muna ang Download upang may offline copy.',
+        ];
     }
 
-    $snap     = readSnapshotFile();
-    $payload  = buildRecordsAndHistoryExportJson();
-    $filename = 'vsu_vms_backup_' . date('Ymd_His') . '.bak';
+    $payload  = vsuBuildVisitorBackupPayload($pdo);
+    $encoded  = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    $filename = 'vsu_visitor_backup_' . date('Ymd_His') . '.bak';
     $filepath = $backupDir . '/' . $filename;
 
-    if (@file_put_contents($filepath, $payload, LOCK_EX) === false) {
-        return ['ok' => false, 'message' => 'Failed to save backup file on server. Use Download Backup instead.'];
+    if ($encoded === false || @file_put_contents($filepath, $encoded, LOCK_EX) === false) {
+        return [
+            'ok'      => false,
+            'message' => 'Nabigo ang pag-save ng backup file sa server.',
+        ];
     }
 
-    $vCount = count($snap['visitors']);
-    $lCount = count($snap['visitor_logs']);
-    appendFileAudit($username, $role, 'SECURITY_BACKUP_CREATED', "Created records & history backup {$filename}.");
-    recordSecurityAudit($pdo, 'SECURITY_BACKUP_CREATED', "Created backup {$filename} ({$vCount} visitor(s), {$lCount} gate log(s)).");
+    vsuRecordAudit(
+        $pdo,
+        'SECURITY_BACKUP_CREATED',
+        "Created visitor backup {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s))."
+    );
 
-    return ['ok' => true, 'message' => "Backup saved: {$filename}"];
+    return [
+        'ok'      => true,
+        'message' => "Na-save ang backup: {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s)).",
+    ];
 }
 
-function restoreDeletedFromBackupFile(PDO $pdo, string $rawFilename, string $username, string $role): array
+function vsuRestoreMissingVisitorRows(PDO $pdo, string $table, array $rows, string $uniqueCol = ''): int
+{
+    if (empty($rows) || !vsuTableExists($pdo, $table)) {
+        return 0;
+    }
+
+    $tableCols = vsuGetTableColumns($pdo, $table);
+    if (empty($tableCols)) {
+        return 0;
+    }
+
+    $hasId = in_array('id', $tableCols, true);
+    $restoredCount = 0;
+
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+
+        // Skip if unique identifier (like visitor_id) already exists in table
+        if ($uniqueCol !== '' && in_array($uniqueCol, $tableCols, true) && !empty($row[$uniqueCol])) {
+            $chk = $pdo->prepare("SELECT COUNT(*) FROM `{$table}` WHERE `{$uniqueCol}` = ?");
+            $chk->execute([(string)$row[$uniqueCol]]);
+            if ((int)$chk->fetchColumn() > 0) {
+                continue;
+            }
+        }
+
+        // Skip if primary id already exists in table
+        if ($hasId && isset($row['id']) && $row['id'] !== '' && is_numeric((string)$row['id'])) {
+            $chkId = $pdo->prepare("SELECT COUNT(*) FROM `{$table}` WHERE `id` = ?");
+            $chkId->execute([(int)$row['id']]);
+            if ((int)$chkId->fetchColumn() > 0) {
+                continue;
+            }
+        }
+
+        $insertCols = [];
+        $placeholders = [];
+        $values = [];
+
+        foreach ($row as $col => $val) {
+            if (!in_array((string)$col, $tableCols, true)) {
+                continue;
+            }
+            // Avoid forcing auto-increment id collisions unless missing
+            if ((string)$col === 'id') {
+                continue;
+            }
+            $insertCols[]   = "`{$col}`";
+            $placeholders[] = '?';
+            $values[]       = $val;
+        }
+
+        if (empty($insertCols)) {
+            continue;
+        }
+
+        $sql  = "INSERT INTO `{$table}` (" . implode(', ', $insertCols) . ") VALUES (" . implode(', ', $placeholders) . ")";
+        $stmt = $pdo->prepare($sql);
+        if ($stmt->execute($values)) {
+            $restoredCount++;
+        }
+    }
+
+    return $restoredCount;
+}
+
+function vsuRestoreFromBackupFile(PDO $pdo, string $rawFilename, string $username, string $role): array
 {
     if ($role !== 'admin') {
-        return ['ok' => false, 'message' => 'Access denied: Admin privileges required.'];
+        return ['ok' => false, 'message' => 'Admin access lamang ang maaaring mag-restore.'];
     }
 
     $safeName = basename($rawFilename);
     if ($safeName === '' || $safeName !== $rawFilename) {
-        return ['ok' => false, 'message' => 'Invalid backup filename.'];
+        return ['ok' => false, 'message' => 'Hindi valid ang backup filename.'];
     }
 
     $ext = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
     if (!in_array($ext, ['bak', 'json'], true)) {
-        return ['ok' => false, 'message' => 'Only .bak and .json files can be restored.'];
+        return ['ok' => false, 'message' => '.bak at .json files lang ang maaaring i-restore.'];
     }
 
-    $backupDir  = realpath(getBackupFolder());
-    $targetPath = $backupDir ? ($backupDir . DIRECTORY_SEPARATOR . $safeName) : '';
-    if ($backupDir === false || $targetPath === '' || !is_file($targetPath)) {
-        return ['ok' => false, 'message' => 'Backup file not found.'];
+    $baseDir    = realpath(vsuGetBackupFolder());
+    $targetPath = $baseDir ? ($baseDir . DIRECTORY_SEPARATOR . $safeName) : '';
+    if ($baseDir === false || $targetPath === '' || !is_file($targetPath)) {
+        return ['ok' => false, 'message' => 'Hindi mahanap ang backup file.'];
     }
 
     $realTarget = realpath($targetPath);
-    if ($realTarget === false || strpos($realTarget, $backupDir . DIRECTORY_SEPARATOR) !== 0) {
-        return ['ok' => false, 'message' => 'Invalid backup file path.'];
+    if ($realTarget === false || strpos($realTarget, $baseDir . DIRECTORY_SEPARATOR) !== 0) {
+        return ['ok' => false, 'message' => 'Hindi valid ang file path.'];
     }
 
-    $rawContent = @file_get_contents($realTarget);
-    $backupData = $rawContent ? json_decode($rawContent, true) : null;
-    if (!is_array($backupData)) {
-        return ['ok' => false, 'message' => 'Backup file is invalid or corrupted.'];
+    $rawJson = @file_get_contents($realTarget);
+    $data    = $rawJson ? json_decode($rawJson, true) : null;
+    if (!is_array($data)) {
+        return ['ok' => false, 'message' => 'Sira o hindi valid ang laman ng backup file.'];
     }
 
-    $backup  = normalizeRecordsAndHistory($backupData);
-    $current = readSnapshotFile();
+    $visitors    = is_array($data['visitors'] ?? null) ? $data['visitors'] : [];
+    $visitorLogs = is_array($data['visitor_logs'] ?? null) ? $data['visitor_logs'] : [];
 
-    $visitorsById = [];
-    foreach ($current['visitors'] as $v) {
-        $vid = trim((string)($v['visitor_id'] ?? ''));
-        if ($vid !== '') {
-            $visitorsById[$vid] = $v;
+    try {
+        $pdo->beginTransaction();
+        $restoredVisitors = vsuRestoreMissingVisitorRows($pdo, 'visitors', $visitors, 'visitor_id');
+        $restoredLogs     = vsuRestoreMissingVisitorRows($pdo, 'visitor_logs', $visitorLogs, '');
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
         }
-    }
-    $restoredVisitors = 0;
-    foreach ($backup['visitors'] as $bv) {
-        $vid = trim((string)($bv['visitor_id'] ?? ''));
-        if ($vid !== '' && !isset($visitorsById[$vid])) {
-            $visitorsById[$vid] = $bv;
-            $restoredVisitors++;
-        }
-    }
-    $current['visitors'] = array_values($visitorsById);
-
-    $seenLogs = [];
-    foreach ($current['visitor_logs'] as $log) {
-        $key = (isset($log['id']) && $log['id'] !== '')
-            ? 'id:' . (string)$log['id']
-            : 'hash:' . md5(json_encode($log));
-        $seenLogs[$key] = true;
-    }
-    $restoredLogs = 0;
-    foreach ($backup['visitor_logs'] as $blog) {
-        $key = (isset($blog['id']) && $blog['id'] !== '')
-            ? 'id:' . (string)$blog['id']
-            : 'hash:' . md5(json_encode($blog));
-        if (!isset($seenLogs[$key])) {
-            $current['visitor_logs'][] = $blog;
-            $seenLogs[$key] = true;
-            $restoredLogs++;
-        }
+        return ['ok' => false, 'message' => 'May error habang nagre-restore ng records sa database.'];
     }
 
-    $seenAudits = [];
-    foreach ($current['audit_logs'] as $audit) {
-        $aKey = ((string)($audit['created_at'] ?? '')) . '|' .
-                ((string)($audit['action'] ?? '')) . '|' .
-                ((string)($audit['details'] ?? ''));
-        $seenAudits[$aKey] = true;
-    }
-    $restoredAudits = 0;
-    foreach ($backup['audit_logs'] as $baudit) {
-        $aKey = ((string)($baudit['created_at'] ?? '')) . '|' .
-                ((string)($baudit['action'] ?? '')) . '|' .
-                ((string)($baudit['details'] ?? ''));
-        if (!isset($seenAudits[$aKey])) {
-            $current['audit_logs'][] = $baudit;
-            $seenAudits[$aKey] = true;
-            $restoredAudits++;
-        }
-    }
-
-    if (!writeSnapshotFile($current)) {
-        return ['ok' => false, 'message' => 'Failed to write restored records to snapshot file.'];
-    }
-
-    $detailMsg = "Restored from {$safeName}: +{$restoredVisitors} visitor(s), +{$restoredLogs} gate log(s), +{$restoredAudits} audit log(s).";
-    appendFileAudit($username, 'admin', 'SECURITY_BACKUP_RESTORED', $detailMsg);
-    recordSecurityAudit($pdo, 'SECURITY_BACKUP_RESTORED', $detailMsg);
+    vsuRecordAudit(
+        $pdo,
+        'SECURITY_BACKUP_RESTORED',
+        "Restored from {$safeName}: +{$restoredVisitors} visitor(s), +{$restoredLogs} gate log(s)."
+    );
 
     return [
         'ok'      => true,
-        'message' => "Restored from {$safeName}: {$restoredVisitors} visitor(s), {$restoredLogs} gate log(s), and {$restoredAudits} audit log(s).",
+        'message' => "Naibalik mula sa {$safeName}: {$restoredVisitors} visitor record(s) at {$restoredLogs} gate log(s).",
     ];
 }
 
-function formatBackupSize(int $bytes): string
+function vsuFormatBytes(int $bytes): string
 {
     if ($bytes >= 1048576) {
         return number_format($bytes / 1048576, 1) . ' MB';
@@ -265,7 +286,7 @@ function formatBackupSize(int $bytes): string
     return $bytes . ' B';
 }
 
-$backupDir = getBackupFolder();
+$backupDir = vsuGetBackupFolder();
 $flash_msg = $_SESSION['backup_flash'] ?? '';
 $flash_err = $_SESSION['backup_err'] ?? '';
 unset($_SESSION['backup_flash'], $_SESSION['backup_err']);
@@ -274,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = trim((string)($_POST['backup_action'] ?? ''));
 
     if ($action === 'create_backup') {
-        $res = createFileBackup($pdo, $username, $role);
+        $res = vsuCreateVisitorBackup($pdo, $username);
         $_SESSION[$res['ok'] ? 'backup_flash' : 'backup_err'] = $res['message'];
         while (ob_get_level() > 0) {
             ob_end_clean();
@@ -284,7 +305,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'restore_backup') {
-        $res = restoreDeletedFromBackupFile($pdo, (string)($_POST['filename'] ?? ''), $username, $role);
+        $res = vsuRestoreFromBackupFile($pdo, (string)($_POST['filename'] ?? ''), $username, $role);
         $_SESSION[$res['ok'] ? 'backup_flash' : 'backup_err'] = $res['message'];
         while (ob_get_level() > 0) {
             ob_end_clean();
@@ -297,11 +318,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $safeName = basename(trim((string)($_POST['filename'] ?? '')));
         $fullPath = $backupDir . '/' . $safeName;
         if ($safeName !== '' && is_file($fullPath) && @unlink($fullPath)) {
-            appendFileAudit($username, $role, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
-            recordSecurityAudit($pdo, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
-            $_SESSION['backup_flash'] = "Removed {$safeName}.";
+            vsuRecordAudit($pdo, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
+            $_SESSION['backup_flash'] = "Natanggal ang {$safeName}.";
         } else {
-            $_SESSION['backup_err'] = 'Could not remove the selected backup file.';
+            $_SESSION['backup_err'] = 'Hindi matanggal ang napiling backup file.';
         }
         while (ob_get_level() > 0) {
             ob_end_clean();
@@ -315,23 +335,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $maxBytes = 8 * 1024 * 1024;
 
         if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            $_SESSION['backup_err'] = 'Please choose a valid backup file to upload.';
+            $_SESSION['backup_err'] = 'Pumili ng valid na backup file (.bak o .json).';
         } elseif ((int)($file['size'] ?? 0) > $maxBytes) {
-            $_SESSION['backup_err'] = 'Backup file must not exceed 8 MB.';
+            $_SESSION['backup_err'] = 'Hindi dapat lumagpas sa 8 MB ang backup file.';
         } else {
             $origName = basename((string)($file['name'] ?? ''));
             $ext      = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
             if (!in_array($ext, ['bak', 'json'], true)) {
-                $_SESSION['backup_err'] = 'Unsupported file type. Allowed formats: .bak, .json';
+                $_SESSION['backup_err'] = 'Allowed formats lang ang .bak at .json.';
             } else {
                 $storedName = 'uploaded_' . date('Ymd_His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
                 $destPath   = $backupDir . '/' . $storedName;
                 if (@move_uploaded_file((string)$file['tmp_name'], $destPath)) {
-                    appendFileAudit($username, $role, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
-                    recordSecurityAudit($pdo, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
-                    $_SESSION['backup_flash'] = "Uploaded {$storedName}.";
+                    vsuRecordAudit($pdo, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
+                    $_SESSION['backup_flash'] = "Na-upload ang {$storedName}. I-click ang Restore sa listahan para ibalik ang records.";
                 } else {
-                    $_SESSION['backup_err'] = 'Failed to save uploaded backup file.';
+                    $_SESSION['backup_err'] = 'Hindi na-save ang na-upload na backup file.';
                 }
             }
         }
@@ -347,8 +366,7 @@ if (isset($_GET['download_file'])) {
     $safeName = basename(trim((string)$_GET['download_file']));
     $fullPath = $backupDir . '/' . $safeName;
     if ($safeName !== '' && is_file($fullPath)) {
-        appendFileAudit($username, $role, 'SECURITY_BACKUP_EXPORT', "Downloaded security backup {$safeName}.");
-        recordSecurityAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded security backup {$safeName}.");
+        vsuRecordAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded backup file {$safeName}.");
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
@@ -362,14 +380,15 @@ if (isset($_GET['download_file'])) {
 }
 
 if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
-    $snap     = readSnapshotFile();
-    $payload  = buildRecordsAndHistoryExportJson();
-    $filename = 'vsu_vms_security_backup_' . date('Ymd_His') . '.bak';
-    $vCount   = count($snap['visitors']);
-    $lCount   = count($snap['visitor_logs']);
+    $payload  = vsuBuildVisitorBackupPayload($pdo);
+    $encoded  = (string)json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    $filename = 'vsu_visitor_backup_' . date('Ymd_His') . '.bak';
 
-    appendFileAudit($username, $role, 'SECURITY_BACKUP_EXPORT', "Downloaded records and history snapshot {$filename}.");
-    recordSecurityAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded backup {$filename} ({$vCount} visitor(s), {$lCount} gate log(s)).");
+    vsuRecordAudit(
+        $pdo,
+        'SECURITY_BACKUP_EXPORT',
+        "Downloaded visitor backup {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s))."
+    );
 
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -377,8 +396,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
     header('Content-Description: File Transfer');
     header('Content-Type: application/octet-stream');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
-    header('Content-Length: ' . strlen($payload));
-    echo $payload;
+    header('Content-Length: ' . strlen($encoded));
+    echo $encoded;
     exit();
 }
 
@@ -397,10 +416,10 @@ if (is_dir($backupDir)) {
         $mtime = (int)filemtime($full);
         $saved_backups[] = [
             'name'      => $f,
-            'sub_label' => str_starts_with($f, 'uploaded_') ? 'Uploaded archive' : 'Records & history snapshot',
+            'sub_label' => str_starts_with($f, 'uploaded_') ? 'Uploaded backup file' : 'Visitor records & gate logs',
             'mtime'     => $mtime,
             'created'   => date('M j, Y g:i A', $mtime),
-            'size'      => formatBackupSize((int)filesize($full)),
+            'size'      => vsuFormatBytes((int)filesize($full)),
         ];
     }
 }
@@ -410,18 +429,18 @@ if (!empty($saved_backups)) {
     $last_backup_label = date('M j, g:i A', $saved_backups[0]['mtime']);
 }
 
-$backup_rows_per_page = (int)($_GET['b_per_page'] ?? 10);
-if (!in_array($backup_rows_per_page, [10, 20, 50], true)) {
-    $backup_rows_per_page = 10;
+$rows_per_page = (int)($_GET['b_per_page'] ?? 10);
+if (!in_array($rows_per_page, [10, 20, 50], true)) {
+    $rows_per_page = 10;
 }
 $total_backups = count($saved_backups);
 $b_page        = max(1, (int)($_GET['b_page'] ?? 1));
-$b_total_pages = max(1, (int)ceil($total_backups / $backup_rows_per_page));
+$b_total_pages = max(1, (int)ceil($total_backups / $rows_per_page));
 if ($b_page > $b_total_pages) {
     $b_page = $b_total_pages;
 }
-$b_offset      = ($b_page - 1) * $backup_rows_per_page;
-$paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
+$b_offset      = ($b_page - 1) * $rows_per_page;
+$paged_backups = array_slice($saved_backups, $b_offset, $rows_per_page);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -528,9 +547,9 @@ $paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
 
     <div class="backup-banner d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-3 shadow-sm">
         <div>
-            <h4 class="fw-bold mb-1">Backup &amp; Recovery</h4>
+            <h4 class="fw-bold mb-1">Backup &amp; recovery</h4>
             <p class="mb-0 small opacity-75">
-                Save a snapshot of visitor records and history, and restore accidentally deleted entries anytime (Admin only).
+                Keep a safe copy of the VSU visitor data and bring it back if something goes wrong.
             </p>
         </div>
         <div class="d-flex flex-wrap gap-2">
@@ -597,7 +616,7 @@ $paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
                                     <a href="security_backup.php?download_file=<?= urlencode($b['name']) ?>" class="btn btn-outline-secondary btn-sm me-1">
                                         <i class="fa-solid fa-download me-1"></i>Download
                                     </a>
-                                    <form method="POST" action="security_backup.php" class="d-inline" onsubmit="return confirm('Restore deleted records and history from <?= htmlspecialchars($b['name'], ENT_QUOTES) ?>?');">
+                                    <form method="POST" action="security_backup.php" class="d-inline" onsubmit="return confirm('Restore missing visitor records and logs from <?= htmlspecialchars($b['name'], ENT_QUOTES) ?>?');">
                                         <input type="hidden" name="backup_action" value="restore_backup">
                                         <input type="hidden" name="filename" value="<?= htmlspecialchars($b['name'], ENT_QUOTES) ?>">
                                         <button type="submit" class="btn btn-outline-success btn-sm me-1">
@@ -618,6 +637,25 @@ $paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
                 </tbody>
             </table>
         </div>
+
+        <div class="px-4 py-3 bg-white border-top d-flex flex-column flex-md-row justify-content-between align-items-center gap-3 small text-muted">
+            <?php
+            $startB = $total_backups > 0 ? $b_offset + 1 : 0;
+            $endB   = min($total_backups, $b_offset + count($paged_backups));
+            ?>
+            <div>
+                Showing <strong class="text-dark"><?= $startB ?>–<?= $endB ?></strong> of <strong class="text-dark"><?= $total_backups ?></strong> backups
+            </div>
+
+            <form method="GET" action="security_backup.php" class="d-flex align-items-center gap-2">
+                <span>Rows per page</span>
+                <select name="b_per_page" class="form-select form-select-sm" style="width: 72px;" onchange="this.form.submit()">
+                    <?php foreach ([10, 20, 50] as $opt): ?>
+                        <option value="<?= $opt ?>" <?= $rows_per_page === $opt ? 'selected' : '' ?>><?= $opt ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </form>
+        </div>
     </div>
 
     <div class="card-backup p-4">
@@ -626,7 +664,7 @@ $paged_backups = array_slice($saved_backups, $b_offset, $backup_rows_per_page);
             <input type="hidden" name="backup_action" value="upload_backup">
             <label class="form-label small text-muted">Backup file (.bak, .json)</label>
             <input type="file" name="backup_file" accept=".bak,.json" class="form-control form-control-sm mb-2">
-            <div class="small text-muted mb-3">Up to 8 MB. Uploaded files will appear in the saved backups list above.</div>
+            <div class="small text-muted mb-3">Up to 8 MB. After uploading, restore it from the list above.</div>
             <button type="submit" class="btn btn-outline-secondary btn-sm">
                 <i class="fa-solid fa-upload me-1"></i>Upload backup
             </button>
