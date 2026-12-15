@@ -35,6 +35,25 @@ function vsuRecordAudit(PDO $pdo, string $action, string $details): void
     }
 }
 
+function vsuEnsureBackupTable(PDO $pdo): void
+{
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `backup_records` (
+                `id` INT AUTO_INCREMENT PRIMARY KEY,
+                `filename` VARCHAR(255) NOT NULL UNIQUE,
+                `source_label` VARCHAR(120) NOT NULL DEFAULT 'Visitor records & gate logs',
+                `file_size` BIGINT NOT NULL DEFAULT 0,
+                `payload_json` LONGTEXT NOT NULL,
+                `created_by` VARCHAR(100) NOT NULL DEFAULT 'admin',
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+    } catch (Throwable $e) {
+        // Ignore if table creation is restricted in a given environment
+    }
+}
+
 function vsuGetBackupFolder(): string
 {
     $dir = __DIR__ . '/backups';
@@ -73,72 +92,127 @@ function vsuGetTableColumns(PDO $pdo, string $table): array
     }
 }
 
-function vsuSafeFetchRows(PDO $pdo, string $table, int $limit = 0): array
+function vsuFetchCleanVisitors(PDO $pdo): array
 {
-    if (!vsuTableExists($pdo, $table)) {
+    if (!vsuTableExists($pdo, 'visitors')) {
         return [];
     }
+
+    $desired = [
+        'id',
+        'visitor_id',
+        'full_name',
+        'contact_no',
+        'purpose',
+        'office_to_visit',
+        'address',
+        'sex',
+        'email',
+        'created_at',
+    ];
+
+    $existingCols = vsuGetTableColumns($pdo, 'visitors');
+    $selectedCols = array_values(array_intersect($desired, $existingCols));
+
+    if (empty($selectedCols)) {
+        return [];
+    }
+
+    $colSql = implode(', ', array_map(fn($c) => "`{$c}`", $selectedCols));
     try {
-        $sql = "SELECT * FROM `{$table}` ORDER BY id ASC";
-        if ($table === 'audit_logs' && $limit > 0) {
-            $sql = "SELECT * FROM `{$table}` ORDER BY id DESC LIMIT " . (int)$limit;
-        }
-        $stmt = $pdo->query($sql);
+        $orderBy = in_array('id', $existingCols, true) ? ' ORDER BY id ASC' : '';
+        $stmt = $pdo->query("SELECT {$colSql} FROM `visitors`{$orderBy}");
         return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
     } catch (Throwable $e) {
-        try {
-            $stmt = $pdo->query("SELECT * FROM `{$table}`");
-            return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
-        } catch (Throwable $e2) {
-            return [];
-        }
+        return [];
     }
 }
 
-function vsuBuildVisitorBackupPayload(PDO $pdo): array
+function vsuFetchCleanVisitorLogs(PDO $pdo): array
 {
-    $visitors    = vsuSafeFetchRows($pdo, 'visitors');
-    $visitorLogs = vsuSafeFetchRows($pdo, 'visitor_logs');
-    $auditLogs   = vsuSafeFetchRows($pdo, 'audit_logs', 500);
+    if (!vsuTableExists($pdo, 'visitor_logs')) {
+        return [];
+    }
+
+    $desired = [
+        'id',
+        'visitor_id',
+        'check_in',
+        'check_out',
+        'status',
+    ];
+
+    $existingCols = vsuGetTableColumns($pdo, 'visitor_logs');
+    $selectedCols = array_values(array_intersect($desired, $existingCols));
+
+    if (empty($selectedCols)) {
+        return [];
+    }
+
+    $colSql = implode(', ', array_map(fn($c) => "`{$c}`", $selectedCols));
+    try {
+        $orderBy = in_array('id', $existingCols, true) ? ' ORDER BY id ASC' : '';
+        $stmt = $pdo->query("SELECT {$colSql} FROM `visitor_logs`{$orderBy}");
+        return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+function vsuBuildVisitorBackupPayload(PDO $pdo, string $actor): array
+{
+    $visitors    = vsuFetchCleanVisitors($pdo);
+    $visitorLogs = vsuFetchCleanVisitorLogs($pdo);
 
     return [
-        'system'         => 'VSU Visitor System',
         'exported_at'    => date('Y-m-d H:i:s'),
-        'exported_by'    => $_SESSION['username'] ?? 'admin',
+        'exported_by'    => $actor !== '' ? $actor : 'admin',
         'total_visitors' => count($visitors),
         'total_logs'     => count($visitorLogs),
         'visitors'       => $visitors,
         'visitor_logs'   => $visitorLogs,
-        'audit_logs'     => $auditLogs,
     ];
 }
 
 function vsuCreateVisitorBackup(PDO $pdo, string $username): array
 {
-    $backupDir = vsuGetBackupFolder();
-    if (!is_dir($backupDir) || !is_writable($backupDir)) {
+    vsuEnsureBackupTable($pdo);
+
+    $payload  = vsuBuildVisitorBackupPayload($pdo, $username);
+    $encoded  = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    if ($encoded === false) {
         return [
             'ok'      => false,
-            'message' => 'Hindi masulatan ang backups folder sa server. Gamitin muna ang Download upang may offline copy.',
+            'message' => 'Nabigo ang pag-encode ng backup JSON.',
         ];
     }
 
-    $payload  = vsuBuildVisitorBackupPayload($pdo);
-    $encoded  = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $filename = 'vsu_visitor_backup_' . date('Ymd_His') . '.bak';
-    $filepath = $backupDir . '/' . $filename;
+    $filename   = 'vsu_visitor_backup_' . date('Ymd_His') . '.bak';
+    $backupDir  = vsuGetBackupFolder();
+    $filepath   = $backupDir . '/' . $filename;
+    $byteLength = strlen($encoded);
 
-    if ($encoded === false || @file_put_contents($filepath, $encoded, LOCK_EX) === false) {
+    if (is_dir($backupDir) && is_writable($backupDir)) {
+        @file_put_contents($filepath, $encoded, LOCK_EX);
+    }
+
+    try {
+        $ins = $pdo->prepare("
+            INSERT INTO `backup_records` (`filename`, `source_label`, `file_size`, `payload_json`, `created_by`, `created_at`)
+            VALUES (?, 'Visitor records & gate logs', ?, ?, ?, ?)
+        ");
+        $ins->execute([$filename, $byteLength, $encoded, $username, date('Y-m-d H:i:s')]);
+    } catch (Throwable $e) {
         return [
             'ok'      => false,
-            'message' => 'Nabigo ang pag-save ng backup file sa server.',
+            'message' => 'Hindi nai-save ang backup record sa database.',
         ];
     }
 
     vsuRecordAudit(
         $pdo,
         'SECURITY_BACKUP_CREATED',
-        "Created visitor backup {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s))."
+        "Created persistent visitor backup {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s))."
     );
 
     return [
@@ -166,7 +240,6 @@ function vsuRestoreMissingVisitorRows(PDO $pdo, string $table, array $rows, stri
             continue;
         }
 
-        // Skip if unique identifier (like visitor_id) already exists in table
         if ($uniqueCol !== '' && in_array($uniqueCol, $tableCols, true) && !empty($row[$uniqueCol])) {
             $chk = $pdo->prepare("SELECT COUNT(*) FROM `{$table}` WHERE `{$uniqueCol}` = ?");
             $chk->execute([(string)$row[$uniqueCol]]);
@@ -175,7 +248,6 @@ function vsuRestoreMissingVisitorRows(PDO $pdo, string $table, array $rows, stri
             }
         }
 
-        // Skip if primary id already exists in table
         if ($hasId && isset($row['id']) && $row['id'] !== '' && is_numeric((string)$row['id'])) {
             $chkId = $pdo->prepare("SELECT COUNT(*) FROM `{$table}` WHERE `id` = ?");
             $chkId->execute([(int)$row['id']]);
@@ -184,16 +256,12 @@ function vsuRestoreMissingVisitorRows(PDO $pdo, string $table, array $rows, stri
             }
         }
 
-        $insertCols = [];
+        $insertCols   = [];
         $placeholders = [];
-        $values = [];
+        $values       = [];
 
         foreach ($row as $col => $val) {
-            if (!in_array((string)$col, $tableCols, true)) {
-                continue;
-            }
-            // Avoid forcing auto-increment id collisions unless missing
-            if ((string)$col === 'id') {
+            if (!in_array((string)$col, $tableCols, true) || (string)$col === 'id') {
                 continue;
             }
             $insertCols[]   = "`{$col}`";
@@ -215,6 +283,36 @@ function vsuRestoreMissingVisitorRows(PDO $pdo, string $table, array $rows, stri
     return $restoredCount;
 }
 
+function vsuGetBackupJsonByFilename(PDO $pdo, string $safeName): ?string
+{
+    vsuEnsureBackupTable($pdo);
+
+    try {
+        $stmt = $pdo->prepare("SELECT payload_json FROM `backup_records` WHERE filename = ? LIMIT 1");
+        $stmt->execute([$safeName]);
+        $dbPayload = $stmt->fetchColumn();
+        if (is_string($dbPayload) && $dbPayload !== '') {
+            return $dbPayload;
+        }
+    } catch (Throwable $e) {
+        // Fallback to disk if needed
+    }
+
+    $baseDir    = realpath(vsuGetBackupFolder());
+    $targetPath = $baseDir ? ($baseDir . DIRECTORY_SEPARATOR . $safeName) : '';
+    if ($baseDir !== false && $targetPath !== '' && is_file($targetPath)) {
+        $realTarget = realpath($targetPath);
+        if ($realTarget !== false && strpos($realTarget, $baseDir . DIRECTORY_SEPARATOR) === 0) {
+            $raw = @file_get_contents($realTarget);
+            if (is_string($raw) && $raw !== '') {
+                return $raw;
+            }
+        }
+    }
+
+    return null;
+}
+
 function vsuRestoreFromBackupFile(PDO $pdo, string $rawFilename, string $username, string $role): array
 {
     if ($role !== 'admin') {
@@ -231,21 +329,10 @@ function vsuRestoreFromBackupFile(PDO $pdo, string $rawFilename, string $usernam
         return ['ok' => false, 'message' => '.bak at .json files lang ang maaaring i-restore.'];
     }
 
-    $baseDir    = realpath(vsuGetBackupFolder());
-    $targetPath = $baseDir ? ($baseDir . DIRECTORY_SEPARATOR . $safeName) : '';
-    if ($baseDir === false || $targetPath === '' || !is_file($targetPath)) {
-        return ['ok' => false, 'message' => 'Hindi mahanap ang backup file.'];
-    }
-
-    $realTarget = realpath($targetPath);
-    if ($realTarget === false || strpos($realTarget, $baseDir . DIRECTORY_SEPARATOR) !== 0) {
-        return ['ok' => false, 'message' => 'Hindi valid ang file path.'];
-    }
-
-    $rawJson = @file_get_contents($realTarget);
+    $rawJson = vsuGetBackupJsonByFilename($pdo, $safeName);
     $data    = $rawJson ? json_decode($rawJson, true) : null;
     if (!is_array($data)) {
-        return ['ok' => false, 'message' => 'Sira o hindi valid ang laman ng backup file.'];
+        return ['ok' => false, 'message' => 'Hindi mahanap o sira ang laman ng backup file.'];
     }
 
     $visitors    = is_array($data['visitors'] ?? null) ? $data['visitors'] : [];
@@ -286,6 +373,8 @@ function vsuFormatBytes(int $bytes): string
     return $bytes . ' B';
 }
 
+vsuEnsureBackupTable($pdo);
+
 $backupDir = vsuGetBackupFolder();
 $flash_msg = $_SESSION['backup_flash'] ?? '';
 $flash_err = $_SESSION['backup_err'] ?? '';
@@ -317,7 +406,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'delete_backup') {
         $safeName = basename(trim((string)($_POST['filename'] ?? '')));
         $fullPath = $backupDir . '/' . $safeName;
-        if ($safeName !== '' && is_file($fullPath) && @unlink($fullPath)) {
+        if ($safeName !== '') {
+            if (is_file($fullPath)) {
+                @unlink($fullPath);
+            }
+            try {
+                $del = $pdo->prepare("DELETE FROM `backup_records` WHERE filename = ?");
+                $del->execute([$safeName]);
+            } catch (Throwable $e) {
+                // Ignore DB error if already absent
+            }
             vsuRecordAudit($pdo, 'SECURITY_BACKUP_DELETED', "Deleted backup file {$safeName}.");
             $_SESSION['backup_flash'] = "Natanggal ang {$safeName}.";
         } else {
@@ -344,13 +442,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!in_array($ext, ['bak', 'json'], true)) {
                 $_SESSION['backup_err'] = 'Allowed formats lang ang .bak at .json.';
             } else {
-                $storedName = 'uploaded_' . date('Ymd_His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
-                $destPath   = $backupDir . '/' . $storedName;
-                if (@move_uploaded_file((string)$file['tmp_name'], $destPath)) {
+                $rawContent = @file_get_contents((string)$file['tmp_name']);
+                $decoded    = $rawContent ? json_decode($rawContent, true) : null;
+                if (!is_array($decoded)) {
+                    $_SESSION['backup_err'] = 'Hindi valid na JSON backup file ang napili.';
+                } else {
+                    $storedName = 'uploaded_' . date('Ymd_His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
+                    $destPath   = $backupDir . '/' . $storedName;
+                    if (is_dir($backupDir) && is_writable($backupDir)) {
+                        @file_put_contents($destPath, $rawContent, LOCK_EX);
+                    }
+                    $ins = $pdo->prepare("
+                        INSERT INTO `backup_records` (`filename`, `source_label`, `file_size`, `payload_json`, `created_by`, `created_at`)
+                        VALUES (?, 'Uploaded backup file', ?, ?, ?, ?)
+                    ");
+                    $ins->execute([$storedName, strlen($rawContent), $rawContent, $username, date('Y-m-d H:i:s')]);
                     vsuRecordAudit($pdo, 'SECURITY_BACKUP_UPLOADED', "Uploaded backup file {$storedName}.");
                     $_SESSION['backup_flash'] = "Na-upload ang {$storedName}. I-click ang Restore sa listahan para ibalik ang records.";
-                } else {
-                    $_SESSION['backup_err'] = 'Hindi na-save ang na-upload na backup file.';
                 }
             }
         }
@@ -364,67 +472,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 if (isset($_GET['download_file'])) {
     $safeName = basename(trim((string)$_GET['download_file']));
-    $fullPath = $backupDir . '/' . $safeName;
-    if ($safeName !== '' && is_file($fullPath)) {
+    $rawJson  = $safeName !== '' ? vsuGetBackupJsonByFilename($pdo, $safeName) : null;
+    if ($safeName !== '' && is_string($rawJson) && $rawJson !== '') {
         vsuRecordAudit($pdo, 'SECURITY_BACKUP_EXPORT', "Downloaded backup file {$safeName}.");
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
         header('Content-Description: File Transfer');
-        header('Content-Type: application/octet-stream');
+        header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="' . $safeName . '"');
-        header('Content-Length: ' . filesize($fullPath));
-        readfile($fullPath);
+        header('Content-Length: ' . strlen($rawJson));
+        echo $rawJson;
         exit();
     }
-}
-
-if (isset($_GET['action']) && $_GET['action'] === 'download_backup') {
-    $payload  = vsuBuildVisitorBackupPayload($pdo);
-    $encoded  = (string)json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $filename = 'vsu_visitor_backup_' . date('Ymd_His') . '.bak';
-
-    vsuRecordAudit(
-        $pdo,
-        'SECURITY_BACKUP_EXPORT',
-        "Downloaded visitor backup {$filename} ({$payload['total_visitors']} visitor(s), {$payload['total_logs']} gate log(s))."
-    );
-
-    while (ob_get_level() > 0) {
-        ob_end_clean();
-    }
-    header('Content-Description: File Transfer');
-    header('Content-Type: application/octet-stream');
-    header('Content-Disposition: attachment; filename="' . $filename . '"');
-    header('Content-Length: ' . strlen($encoded));
-    echo $encoded;
-    exit();
 }
 
 $saved_backups     = [];
 $last_backup_label = 'None yet';
 
-if (is_dir($backupDir)) {
-    foreach (scandir($backupDir) ?: [] as $f) {
-        if ($f === '.' || $f === '..') {
-            continue;
-        }
-        $full = $backupDir . '/' . $f;
-        if (!is_file($full)) {
-            continue;
-        }
-        $mtime = (int)filemtime($full);
+try {
+    $stmt = $pdo->query("SELECT filename, source_label, file_size, created_at FROM `backup_records` ORDER BY created_at DESC, id DESC");
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $fname = (string)$row['filename'];
+        $ts    = strtotime((string)$row['created_at']) ?: time();
         $saved_backups[] = [
-            'name'      => $f,
-            'sub_label' => str_starts_with($f, 'uploaded_') ? 'Uploaded backup file' : 'Visitor records & gate logs',
-            'mtime'     => $mtime,
-            'created'   => date('M j, Y g:i A', $mtime),
-            'size'      => vsuFormatBytes((int)filesize($full)),
+            'name'      => $fname,
+            'sub_label' => (string)($row['source_label'] ?? 'Visitor records & gate logs'),
+            'mtime'     => $ts,
+            'created'   => date('M j, Y g:i A', $ts),
+            'size'      => vsuFormatBytes((int)($row['file_size'] ?? 0)),
         ];
     }
+} catch (Throwable $e) {
+    // Fallback if table is unavailable
 }
 
-usort($saved_backups, fn($a, $b) => $b['mtime'] <=> $a['mtime']);
 if (!empty($saved_backups)) {
     $last_backup_label = date('M j, g:i A', $saved_backups[0]['mtime']);
 }
@@ -559,9 +641,6 @@ $paged_backups = array_slice($saved_backups, $b_offset, $rows_per_page);
                     <i class="fa-solid fa-database me-2"></i>Back up now
                 </button>
             </form>
-            <a href="security_backup.php?action=download_backup" class="btn btn-light fw-semibold px-3 py-2 rounded-3 text-dark">
-                <i class="fa-solid fa-download me-2"></i>Download Backup
-            </a>
         </div>
     </div>
 
