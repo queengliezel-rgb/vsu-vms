@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     header("Location: visitor_profile.php");
                     exit;
                 } else {
-                    $error = "Invalid email address or password!"; // Mali ang password
+                    $error = "Invalid email address or password!";
                 }
             } else {
                 $_SESSION['visitor_portal_id'] = $visitor['visitor_id'];
@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
         } else {
-            $error = "Invalid email address or password!"; // Walang nahanap na email
+            $error = "Invalid email address or password!";
         }
     } else {
         $error = "Please fill in all fields.";
@@ -231,7 +231,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <h1 class="login-title">Visitor Portal Login</h1>
         <p class="login-subtitle">Enter your email address and password to access your digital QR pass and campus logs.</p>
 
-        <!-- Dito lilitaw ang error sign o babala kapag nagkamali -->
         <?php if (!empty($error)): ?>
             <div class="alert alert-danger py-2 px-3 mb-3 text-center small border-0 rounded-3">
                 <i class="fa-solid fa-triangle-exclamation me-1"></i> <?= htmlspecialchars($error) ?>
