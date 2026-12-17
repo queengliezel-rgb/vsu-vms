@@ -424,7 +424,6 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
 </head>
 <body>
 
-<!-- MINIMALIST TOP NAVIGATION -->
 <nav class="navbar navbar-expand-lg navbar-dark navbar-vsu shadow-sm mb-4 no-print">
   <div class="container">
     <a class="navbar-brand fw-bold fs-6" href="index.php">
@@ -482,7 +481,6 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
         </div>
     <?php endif; ?>
 
-    <!-- SOFT MINIMALIST METRIC CARDS -->
     <div class="row g-3 mb-4 no-print">
         <div class="col-12 col-md-6">
             <div class="stat-card d-flex justify-content-between align-items-center gap-3">
@@ -515,7 +513,7 @@ $default_avatar = 'data:image/svg+xml;utf8,' . rawurlencode(
                 Visitor Directory
             </h5>
 
-            <!-- Minimalist Search, Auto-Filter & Print -->
+            <!-- Search, Auto-Filter & Print -->
             <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-2 no-print w-100 w-lg-auto justify-content-lg-end">
                 <form method="GET" action="index.php" id="visitorFilterForm" class="d-flex align-items-center gap-2 filter-form">
                     <input type="hidden" name="per_page" value="<?= $per_page ?>">
