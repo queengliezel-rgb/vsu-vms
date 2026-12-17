@@ -41,7 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_profile'])) {
                 $error_msg = "Invalid file extension. Please upload JPG, JPEG, PNG, or GIF.";
             }
         } elseif ($_FILES['profile_pic']['error'] !== UPLOAD_ERR_NO_FILE) {
-            $error_msg = "May error sa pag-upload ng file (Error Code: " . $_FILES['profile_pic']['error'] . "). Maaaring masyadong malaki ang larawan.";
+            $error_msg = "There was an error uploading the file (Error Code: " . $_FILES['profile_pic']['error'] . "). The image might be too large.";
         }
     }
 
@@ -280,7 +280,6 @@ if (!$visitor) {
 </head>
 <body>
 
-    <!-- Mobile Top Header with Hamburger Button (Katulad sa iyong drawing) -->
     <div class="mobile-header">
         <div class="d-flex align-items-center gap-2">
             <button class="btn text-white p-1" id="sidebarToggle" aria-label="Toggle Menu">
@@ -291,10 +290,8 @@ if (!$visitor) {
         <span class="small text-warning bg-dark px-2 py-1 rounded">Visitor</span>
     </div>
 
-    <!-- Backdrop Overlay -->
     <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
-    <!-- Sidebar / Slide-out Drawer -->
     <div class="sidebar" id="sidebar">
         <div class="sidebar-brand">
             <div>
