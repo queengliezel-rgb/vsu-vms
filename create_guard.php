@@ -11,18 +11,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $role = 'guard'; // Naka-set automatically bilang guard
 
     if (!empty($username) && !empty($password)) {
-        // I-hash ang password para ligtas
         $hashed_password = password_hash($password, PASSWORD_DEFAULT);
 
         try {
-            // Suriin muna kung may umiiral na kaparehong username
             $check = $pdo->prepare("SELECT id FROM users WHERE username = ?");
             $check->execute([$username]);
             
             if ($check->rowCount() > 0) {
                 $error = "Username already exists. Please choose another one.";
             } else {
-                // I-save sa database
                 $stmt = $pdo->prepare("INSERT INTO users (username, password, role) VALUES (?, ?, ?)");
                 if ($stmt->execute([$username, $hashed_password, $role])) {
                     $message = "Guard account successfully created!";
