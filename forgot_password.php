@@ -30,7 +30,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $dir = rtrim(dirname($_SERVER['PHP_SELF'] ?? '/'), '/\\');
             $reset_link = $scheme . "://" . $host . ($dir ? $dir : '') . "/reset_password.php?token=" . urlencode($token);
 
-            // Subukang magpadala ng email kung gumagana ang PHP mail() sa server
             $subject = "VSU VMS Portal - Password Reset Request";
             $message = "Hi " . $visitor['full_name'] . ",\n\n"
                      . "Click the link below to reset your password (valid for 30 minutes):\n"
